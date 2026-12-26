@@ -114,6 +114,7 @@ target_include_directories(yagf_processing PUBLIC src/processing)
 add_library(yagf_export STATIC
     src/export/ocrtrainingdataset.cpp src/export/ocrtrainingdataset.h
     src/export/docxexporter.cpp src/export/docxexporter.h
+    src/export/cuneiformexporter.cpp src/export/cuneiformexporter.h
     src/export/latexdocumentexporter.cpp src/export/latexdocumentexporter.h
     src/export/exporttypes.h
     src/export/exportpage.cpp src/export/exportpage.h
@@ -386,6 +387,10 @@ if(BUILD_TESTING)
     target_link_libraries(cuneiformengine_tests PRIVATE yagf_processing Qt6::Gui)
     add_test(NAME cuneiformengine_tests COMMAND cuneiformengine_tests)
     set_tests_properties(cuneiformengine_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 40)
+    qt_add_executable(cuneiformexporter_tests tests/cuneiformexporter_tests.cpp)
+    target_link_libraries(cuneiformexporter_tests PRIVATE yagf_export yagf_processing Qt6::Gui)
+    add_test(NAME cuneiformexporter_tests COMMAND cuneiformexporter_tests)
+    set_tests_properties(cuneiformexporter_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     qt_add_executable(remoteocrengine_tests tests/remoteocrengine_tests.cpp)
     target_link_libraries(remoteocrengine_tests PRIVATE yagf_ocr Qt6::Network)
     add_test(NAME remoteocrengine_tests COMMAND remoteocrengine_tests)

@@ -7,6 +7,7 @@
 
 #include <optional>
 #include "documentprocessor.h"
+#include "cuneiformexporter.h"
 #include "textguidedanalysis.h"
 #include "exporttypes.h"
 
@@ -224,8 +225,10 @@ private:
     void exportText();
     void exportHtml();
     void exportJson();
-    enum class ExportFormat : quint8 { Pdf, FormattedPdf, ArchivalPdf, Samples, ScientificBook, LatexDocument, Docx, PlainText, LayoutHtml, Json, ScanImage, ScanPdf };
+    enum class ExportFormat : quint8 { Pdf, FormattedPdf, ArchivalPdf, Samples, ScientificBook, LatexDocument, Docx, PlainText, LayoutHtml, Json, ScanImage, ScanPdf, CuneiformPdf, CuneiformDocx, CuneiformLatex };
     void exportDocument(ExportFormat format);
+    void exportThroughCuneiform(ExportFormat format);
+    static std::optional<processing::CuneiformExporter::Format> cuneiformFormat(ExportFormat format);
     void exportCurrentPage();
     void exportPdf(bool archive, bool formatted = false);
     void convertDjVuToPdf();
@@ -280,6 +283,7 @@ private:
     QAction *createRegionAction = nullptr;
     QAction *currentPageExportAction = nullptr;
     QAction *docxExportAction = nullptr;
+    QMenu *cuneiformExportMenu = nullptr;	// Export through Cuneiform (recognized again)
     QAction *scanExportAction = nullptr;
     QAction *pdfAction = nullptr;
     QAction *formattedPdfAction = nullptr;

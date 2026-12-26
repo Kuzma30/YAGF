@@ -127,6 +127,11 @@ Cuneiform is a second local engine: build it from
 [cuneiform-ai](https://github.com/Kuzma30/cuneiform-ai), put `cuneiform` on
 `PATH`, and choose a "Cuneiform … (local)" model under Recognition settings.
 YAGF reads its word boxes from the TSV that this Cuneiform writes.
+**Export → Through Cuneiform** has Cuneiform recognize the pages again
+(oriented and preprocessed as in the editor) and write a searchable PDF, a
+Word document or LaTeX with its own layout, fonts, tables and pictures;
+corrections made in YAGF are not in that output. Export current page offers
+the same formats for one page.
 
 Add the language data you need, for example `tesseract-ocr-rus` or
 `tesseract-ocr-deu`. Use `eng+rus` for a mixed English/Russian document.

@@ -5,6 +5,7 @@
 #include "scientificbookexporter.h"
 #include "latexdocumentexporter.h"
 #include "docxexporter.h"
+#include "cuneiformexporter.h"
 #include "verifiedsampleexporter.h"
 #include "mainwindow.h"
 #include "regionoutline.h"
@@ -192,6 +193,32 @@ void MainWindow::exportDocument(ExportFormat format)
         chooseExportPath(tr("Export LaTeX document"), tr("LaTeX document (*.tex)"), "tex", format);
 }
 
+std::optional<processing::CuneiformExporter::Format> MainWindow::cuneiformFormat(ExportFormat format)
+{
+    using F = processing::CuneiformExporter::Format;
+    switch (format) {
+    case ExportFormat::CuneiformPdf: return F::Pdf;
+    case ExportFormat::CuneiformDocx: return F::Docx;
+    case ExportFormat::CuneiformLatex: return F::Latex;
+    default: return std::nullopt;
+    }
+}
+
+void MainWindow::exportThroughCuneiform(ExportFormat format)
+{
+    const auto target = cuneiformFormat(format);
+    if (!target || processor.isBusy() || exportBusy || projectLoading || imagePath.isEmpty() || !maybeApplyEditor()) return;
+    if (const auto why = processing::CuneiformExporter::unavailable(*target)) {
+        showError(*why);
+        return;
+    }
+    const QString suffix = processing::CuneiformExporter::suffix(*target);
+    const QString filter = *target == processing::CuneiformExporter::Format::Pdf ? tr("PDF files (*.pdf)")
+        : *target == processing::CuneiformExporter::Format::Docx ? tr("Word document (*.docx)") : tr("LaTeX document (*.tex)");
+    chooseExportPath(tr("Export through Cuneiform (pages recognized again, language %1)").arg(
+                         processing::CuneiformExporter::language(document)), filter, suffix, format);
+}
+
 void MainWindow::exportCurrentPage()
 {
     if (processor.isBusy() || exportBusy || projectLoading || imagePath.isEmpty() || !maybeApplyEditor()) return;
@@ -216,6 +243,11 @@ void MainWindow::exportCurrentPage()
         add(ExportFormat::Json, tr("Structured OCR (*.json)"), {"json"});
     }
     add(ExportFormat::Pdf, tr("Page as PDF (*.pdf)"), {"pdf"});
+    if (!QStandardPaths::findExecutable(QStringLiteral("cuneiform")).isEmpty()) {
+        add(ExportFormat::CuneiformPdf, tr("Recognized again by Cuneiform, PDF (*.pdf)"), {"pdf"});
+        add(ExportFormat::CuneiformDocx, tr("Recognized again by Cuneiform, Word (*.docx)"), {"docx"});
+        add(ExportFormat::CuneiformLatex, tr("Recognized again by Cuneiform, LaTeX (*.tex)"), {"tex"});
+    }
     add(ExportFormat::ScanImage, tr("PNG image (*.png)"), {"png"});
     add(ExportFormat::ScanImage, tr("JPEG image (*.jpg *.jpeg)"), {"jpg", "jpeg"});
     dialog.setNameFilters(filters);
@@ -338,6 +370,8 @@ void MainWindow::startExport(const QString &path, ExportFormat format, bool type
                                                   processing::PdfExporter::Mode::ImageOnly);
         if (format == ExportFormat::ScientificBook)
             return processing::ScientificBookExporter::write(snapshot, path, *cancel, progress);
+        if (const auto target = cuneiformFormat(format))
+            return processing::CuneiformExporter::write(snapshot, path, *target, *cancel, progress, onlyPage);
         if (format == ExportFormat::LatexDocument)
             return processing::LatexDocumentExporter::write(snapshot,path,*cancel,progress);
         if (format == ExportFormat::Docx)

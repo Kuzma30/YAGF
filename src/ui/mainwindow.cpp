@@ -1057,6 +1057,22 @@ MainWindow::MainWindow()
     textMenu->addAction(tr("Scientific book as HTML…"), this, &MainWindow::exportScientificBook);
     auto *latexExport=textMenu->addAction(tr("Document as LaTeX…"),this,[this] { exportDocument(ExportFormat::LatexDocument); });
     latexExport->setObjectName("exportLatexDocumentAction");
+    cuneiformExportMenu = exportMenu->addMenu(tr("Through Cuneiform"));
+    cuneiformExportMenu->setObjectName(QStringLiteral("cuneiformExportMenu"));
+    cuneiformExportMenu->setToolTipsVisible(true);
+    {
+        const QString note = tr("Cuneiform recognizes the pages again and writes the document with its own layout, "
+                                "fonts, tables and pictures. Corrections made in YAGF are not included.");
+        for (const auto &[label, name, format] : {
+                 std::tuple{tr("Searchable PDF…"), QStringLiteral("exportCuneiformPdfAction"), ExportFormat::CuneiformPdf},
+                 std::tuple{tr("Word document (.docx)…"), QStringLiteral("exportCuneiformDocxAction"), ExportFormat::CuneiformDocx},
+                 std::tuple{tr("LaTeX document…"), QStringLiteral("exportCuneiformLatexAction"), ExportFormat::CuneiformLatex}}) {
+            auto *action = cuneiformExportMenu->addAction(label, this, [this, format] { exportThroughCuneiform(format); });
+            action->setObjectName(name);
+            action->setToolTip(note);
+        }
+    }
+    cuneiformExportMenu->menuAction()->setEnabled(false);
     auto *dataMenu = exportMenu->addMenu(tr("OCR data"));
     dataMenu->addAction(tr("Structured OCR as JSON…"), this, &MainWindow::exportJson);
     dataMenu->addAction(tr("Verified corrections…"), this, &MainWindow::exportVerifiedSamples);
@@ -1831,6 +1847,7 @@ void MainWindow::updatePageControls()
     if (currentPageExportAction) currentPageExportAction->setEnabled(available && !imagePath.isEmpty());
     if (docxExportAction) docxExportAction->setEnabled(available && std::ranges::any_of(document.pages, processing::hasExportContent));
     if (scanExportAction) scanExportAction->setEnabled(available && !imagePath.isEmpty());
+    if (cuneiformExportMenu) cuneiformExportMenu->menuAction()->setEnabled(available && !imagePath.isEmpty());
     if (formattedPdfAction) formattedPdfAction->setEnabled(available && document.wordCount() > 0);
     if (convertDjVuAction) convertDjVuAction->setEnabled(available && !imagePath.isEmpty() &&
         processing::pageSourceKind(originalPath) == processing::PageSourceKind::DjVu);
