@@ -91,13 +91,16 @@ int main(int argc, char **argv)
     QFile fixture(fixturePath);
     assert(fixture.open(QIODevice::WriteOnly) && fixture.write(tsv) == tsv.size());
     fixture.close();
-    // A stand-in cuneiform: lists four languages; recognizes by copying the
-    // fixture to -o after checking the arguments and that the image exists
+    // A stand-in cuneiform: lists four languages; straightens and turns
+    // pages (its usage says so), which YAGF turns off; recognizes by copying
+    // the fixture to -o after checking the arguments and that the image exists
     writeExecutable(directory.filePath(QStringLiteral("cuneiform")),
         "#!/bin/sh\n"
+        "if [ $# = 0 ]; then echo 'Usage: cuneiform [-l language -f format --deskew auto|off --orientation auto|off] imagefile'; exit 0; fi\n"
         "if [ \"$1\" = -l ] && [ $# = 1 ]; then echo 'Supported languages: eng ger rus ukr ruseng.'; exit 1; fi\n"
         "[ \"$1\" = -l ] && [ \"$2\" = \"$TEST_LANGUAGE\" ] && [ \"$3\" = -f ] && [ \"$4\" = tsv ] && [ \"$5\" = -o ] || exit 2\n"
-        "[ -s \"$7\" ] || exit 3\n"
+        "[ \"$7\" = --deskew ] && [ \"$8\" = off ] && [ \"$9\" = --orientation ] && [ \"${10}\" = off ] || exit 4\n"
+        "[ -s \"${11}\" ] || exit 3\n"
         "[ \"$TEST_FAIL\" = 1 ] && { echo 'Cannot open image' >&2; exit 1; }\n"
         "cp \"$TEST_TSV_FILE\" \"$6\"\n");
     qputenv("PATH", QFile::encodeName(directory.path()) + ':' + qgetenv("PATH"));

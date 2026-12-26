@@ -60,6 +60,20 @@ QStringList cuneiformFormats(const QString &executable)
     return formats;
 }
 
+// Whether this cuneiform straightens and turns pages itself (--deskew and
+// --orientation in the usage it prints without arguments)
+bool turnsPages(const QString &executable)
+{
+    QProcess process;
+    process.start(executable, {});
+    if (!process.waitForFinished(5000)) {
+        process.kill();
+        process.waitForFinished();
+        return false;
+    }
+    return (process.readAllStandardOutput() + process.readAllStandardError()).contains("--deskew");
+}
+
 } // namespace
 
 QString CuneiformExporter::suffix(Format format)
@@ -133,6 +147,10 @@ ExportResult CuneiformExporter::write(const core::OcrDocument &document, const Q
     const QString output = direct ? destination : temporary.filePath(QStringLiteral("result.") + suffix(format));
     QStringList arguments{QStringLiteral("-l"), language(document), QStringLiteral("-f"), formatName(format),
                           QStringLiteral("-o"), output};
+    // the pages are as YAGF straightened and turned them
+    if (turnsPages(executable))
+        arguments << QStringLiteral("--deskew") << QStringLiteral("off")
+                  << QStringLiteral("--orientation") << QStringLiteral("off");
     arguments += images;
     QProcess process;
     process.setWorkingDirectory(temporary.path());

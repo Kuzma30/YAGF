@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QHash>
+#include <QMutex>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -32,6 +33,29 @@ QString cuneiformCode(QString code)
         {"ro", "rum"}, {"ron", "rum"}, {"hu", "hun"}, {"bg", "bul"}, {"sl", "slv"}, {"lv", "lav"},
         {"lt", "lit"}, {"et", "est"}, {"tr", "tur"}};
     return codes.value(code, code);
+}
+
+// Whether this cuneiform straightens and turns pages itself (cuneiform-ai
+// 1.2 and later: --deskew, --orientation): its usage text, printed when it
+// is run without arguments, says so.
+bool turnsPages(const QString &executable)
+{
+    static QHash<QString, bool> known;
+    static QMutex mutex;
+    QMutexLocker lock(&mutex);
+    auto found = known.constFind(executable);
+    if (found != known.constEnd()) return *found;
+    QProcess process;
+    process.start(executable, {});
+    bool turns = false;
+    if (process.waitForFinished(5000))
+        turns = (process.readAllStandardOutput() + process.readAllStandardError()).contains("--deskew");
+    else {
+        process.kill();
+        process.waitForFinished();
+    }
+    known.insert(executable, turns);
+    return turns;
 }
 
 } // namespace
@@ -144,6 +168,11 @@ std::expected<RecognitionResult, OcrError> CuneiformEngine::recognizeResult(
     QStringList arguments{QStringLiteral("-l"), resolved.language, QStringLiteral("-f"), QStringLiteral("tsv"),
         QStringLiteral("-o"), outputPath};
     if (options.singleTextLine) arguments << QStringLiteral("--singlecolumn");
+    // YAGF straightens and turns the page before (Preprocess), and the word
+    // boxes have to fit the image it shows
+    if (turnsPages(executable))
+        arguments << QStringLiteral("--deskew") << QStringLiteral("off")
+                  << QStringLiteral("--orientation") << QStringLiteral("off");
     arguments << imagePath;
     QProcess process;
     process.setWorkingDirectory(temporary.path());

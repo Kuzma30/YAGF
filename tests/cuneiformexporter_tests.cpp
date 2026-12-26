@@ -107,10 +107,12 @@ int main(int argc, char **argv)
     // its arguments and its BMP inputs, reports pages and writes the result
     writeExecutable(dir.filePath(QStringLiteral("cuneiform")),
         "#!/bin/sh\n"
+        "if [ $# = 0 ]; then [ \"$TEST_TURNS\" = 1 ] && echo 'Usage: cuneiform [--deskew auto|off --orientation auto|off] imagefile'; exit 0; fi\n"
         "if [ \"$1\" = -f ] && [ $# = 1 ]; then echo 'Cuneiform for Linux 1.2.0'; echo 'Supported formats:';"
         " for f in $TEST_FORMATS; do echo \"    $f         a format\"; done; exit 1; fi\n"
         "[ \"$1\" = -l ] && [ \"$2\" = \"$TEST_LANGUAGE\" ] && [ \"$3\" = -f ] && [ \"$5\" = -o ] || exit 2\n"
         "format=$4; out=$6; shift 6\n"
+        "if [ \"$TEST_TURNS\" = 1 ]; then [ \"$1 $2 $3 $4\" = '--deskew off --orientation off' ] || exit 5; shift 4; fi\n"
         "[ $# = \"$TEST_PAGES\" ] || exit 3\n"
         "for i in \"$@\"; do [ \"$(head -c 2 \"$i\")\" = BM ] || exit 4; echo \"$(basename \"$i\"): Page 1 of 1\"; done\n"
         "[ \"$TEST_FAIL\" = 1 ] && { echo 'Cannot recognize' >&2; exit 1; }\n"
@@ -145,6 +147,12 @@ int main(int argc, char **argv)
     qputenv("TEST_PAGES", "1");
     result = CuneiformExporter::write(document, pdf, CuneiformExporter::Format::Pdf, stop, {}, 2);
     assert(result.status == Status::Success && read(pdf).startsWith("FAKE pdf"));
+
+    // a cuneiform that straightens and turns pages is told not to: YAGF did
+    qputenv("TEST_TURNS", "1");
+    result = CuneiformExporter::write(document, pdf, CuneiformExporter::Format::Pdf, stop, {}, 2);
+    assert(result.status == Status::Success && read(pdf).startsWith("FAKE pdf"));
+    qunsetenv("TEST_TURNS");
 
     // Cuneiform's error is reported; an existing destination stays
     qputenv("TEST_PAGES", "2");
