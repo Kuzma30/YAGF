@@ -1,6 +1,7 @@
 #include "ocrservices.h"
 #include "remoteocrengine.h"
 #include "tesseractengine.h"
+#include "cuneiformengine.h"
 #include "mathocrengine.h"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -43,8 +44,8 @@ bool applyProfile(OcrService &s,const QJsonObject &o) {
     return true;
 }
 }
-QStringList ocrProviders() {return {"tesseract","paddleocr","doctr","rapidocr","surya","kraken","native","paddleocr-vl","rapid-latex-ocr","layout"};}
-bool localOcrProvider(const QString &provider) {return provider=="tesseract" || provider=="rapid-latex-ocr";}
+QStringList ocrProviders() {return {"tesseract","cuneiform","paddleocr","doctr","rapidocr","surya","kraken","native","paddleocr-vl","rapid-latex-ocr","layout"};}
+bool localOcrProvider(const QString &provider) {return provider=="tesseract" || provider=="cuneiform" || provider=="rapid-latex-ocr";}
 ModelProfile OcrService::modelProfile() const {
     if(profile)return *profile;
     ModelProfile p;p.model=model.isEmpty()?provider:model;
@@ -83,6 +84,7 @@ QVector<OcrService> optionalOcrModels() {
 }
 QString ocrProviderLabel(const QString &provider) {
     if (provider=="tesseract") return "Tesseract (this computer)";
+    if (provider=="cuneiform") return "Cuneiform (this computer)";
     if (provider=="paddleocr") return "PaddleOCR";
     if (provider=="doctr") return "docTR";
     if (provider=="rapidocr") return "RapidOCR";
@@ -100,6 +102,7 @@ bool validOcrServiceUrl(const QUrl &url) {
 }
 QString OcrService::key() const {
     if (provider=="tesseract") return "local-tesseract";
+    if (provider=="cuneiform") return "local-cuneiform";
     if (provider=="rapid-latex-ocr") return "local-formulas";
     return QString::fromLatin1(QCryptographicHash::hash((provider+'\n'+normalized(url).toString(QUrl::FullyEncoded)+(!model.isEmpty() ? '\n'+model : QString())).toUtf8(),QCryptographicHash::Sha256).toHex());
 }
@@ -125,6 +128,7 @@ QVector<OcrService> readOcrServices(const QJsonValue &json) {
             (o.contains("protocol") && (!o["protocol"].isString() || !QStringList{"yagf-ocr/1","yagf-layout/1","openai-chat/1"}.contains(s.protocol))) ||
             s.model.size()>256 || !o["enabled"].isBool() || !o["url"].isString() || (!localOcrProvider(s.provider) && !validOcrServiceUrl(s.url)) || keys.contains(s.key())) continue;
         if (s.provider=="tesseract") {s.url=QUrl{}; s.ready=!QStandardPaths::findExecutable("tesseract").isEmpty();}
+        if (s.provider=="cuneiform") {s.url=QUrl{}; s.ready=!QStandardPaths::findExecutable("cuneiform").isEmpty();}
         if (s.provider=="rapid-latex-ocr") s=localFormulaService();
         keys.insert(s.key()); result.append(std::move(s));
     }
@@ -250,6 +254,7 @@ std::expected<OcrDiscovery,OcrError> discoverOcrServices(const QVector<QUrl> &ta
 }
 std::expected<std::unique_ptr<IOcrEngine>,QString> makeOcrServiceEngine(const OcrService &s) {
     if (s.provider=="tesseract") return std::make_unique<TesseractEngine>();
+    if (s.provider=="cuneiform") return std::make_unique<CuneiformEngine>();
     if (s.provider=="rapid-latex-ocr") return std::make_unique<MathOcrEngine>();
     if(!s.protocol.isEmpty() && s.protocol!="yagf-ocr/1" && !(s.protocol=="openai-chat/1" && s.provider=="paddleocr-vl"))
         return std::unexpected(QStringLiteral("This service protocol has no OCR adapter."));

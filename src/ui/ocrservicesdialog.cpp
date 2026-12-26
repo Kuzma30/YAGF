@@ -1,4 +1,5 @@
 #include "ocrservicesdialog.h"
+#include "cuneiformengine.h"
 #include <QComboBox>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
@@ -40,7 +41,7 @@ QString modelLabel(const OcrService &s) {
 QString modelChoice(const OcrService &s) {
     auto label=modelLabel(s);
     if (localOcrProvider(s.provider) && label==ocrProviderLabel(s.provider))
-        label=s.provider=="tesseract" ? QStringLiteral("Tesseract") : QStringLiteral("Rapid LaTeX OCR");
+        label=s.provider=="tesseract" ? QStringLiteral("Tesseract") : s.provider=="cuneiform" ? QStringLiteral("Cuneiform") : QStringLiteral("Rapid LaTeX OCR");
     else if (!localOcrProvider(s.provider)) label+=" ("+s.url.authority()+")";
     if (!s.ready && !s.error.isEmpty()) label+=OcrServicesDialog::tr(" — unavailable");
     return label;
@@ -165,6 +166,7 @@ public:
             addLanguage->setVisible(s.provider == "tesseract");
             hint->setText(s.provider == "tesseract" ? tr("Add an installed language or find a new language pack. The first language is primary.")
                           : s.provider == "paddleocr" ? tr("Enter a language supported by this PaddleOCR service.")
+                          : s.provider == "cuneiform" ? tr("Cuneiform reads one language a page; rus+eng is read as Russian and English together.")
                                                      : tr("This model reports its languages. Additional languages depend on the service."));
         }
         const QString availability = s.ready ? "ready" : s.error.isEmpty() ? "unknown" : "offline";
@@ -350,6 +352,9 @@ OcrServicesDialog::OcrServicesDialog(QVector<OcrService> services,OcrService act
     saveButton->style()->polish(saveButton);
     footer->addWidget(buttons);
     layout->addLayout(footer);
+    if (std::ranges::none_of(entries,[](const auto &s){return s.provider=="cuneiform";})) {
+        OcrService local; local.provider="cuneiform"; local.label=ocrProviderLabel(local.provider); local.language="eng"; local.ready=!QStandardPaths::findExecutable("cuneiform").isEmpty(); entries.prepend(local);
+    }
     if (std::ranges::none_of(entries,[](const auto &s){return s.provider=="tesseract";})) {
         OcrService local; local.provider="tesseract"; local.label=ocrProviderLabel(local.provider); local.ready=!QStandardPaths::findExecutable("tesseract").isEmpty(); entries.prepend(local);
     }
@@ -376,6 +381,7 @@ OcrServicesDialog::OcrServicesDialog(QVector<OcrService> services,OcrService act
     connect(remove,&QPushButton::clicked,this,[this] {const int row=table->currentRow(); if (row<0 || localOcrProvider(entries[row].provider)) return; if (entries[row].key()==selectedPrimary || (selectedPrimary.isEmpty() && entries[row].key()==primary.key())) selectedPrimary="local-tesseract"; if (entries[row].key()==selectedFormula) selectedFormula=localFormulaService().key(); entries.removeAt(row); populate();});
     connect(buttons,&QDialogButtonBox::accepted,this,&OcrServicesDialog::save); connect(buttons,&QDialogButtonBox::rejected,this,&OcrServicesDialog::reject);
     hiddenLanguages = QSettings("YAGF","YAGF Revival").value("ocr/hiddenTesseractLanguages").toStringList();
+    if (auto languages = installedCuneiformLanguages()) cuneiformLanguages = *languages;
     connect(&languageWatcher, &QFutureWatcherBase::finished, this, [this] {
         localLanguages = languageWatcher.result();
         populateTextModels();
@@ -417,7 +423,7 @@ void OcrServicesDialog::populate(int selected) {
         for (int column=1;column<7;++column) {
             auto *item=new QTableWidgetItem(values[column-1]); item->setToolTip(values[column-1]);
             if(column==6)item->setToolTip(capabilityDetails(s));
-            if (column==2 || column==5 || column==6 || (column==3 && s.provider=="tesseract")) item->setFlags(item->flags()&~Qt::ItemIsEditable);
+            if (column==2 || column==5 || column==6 || (column==3 && localOcrProvider(s.provider))) item->setFlags(item->flags()&~Qt::ItemIsEditable);
             if (column==4) item->setToolTip(tr("An empty local Tesseract language follows the primary language. Remote services normally report their fixed language or auto."));
             table->setItem(row,column,item);
         }
@@ -444,6 +450,17 @@ void OcrServicesDialog::populateTextModels()
         const auto row = textEngine->count() - 1;
         textEngine->setItemData(row, modelDetails(service), Qt::ToolTipRole);
         if (key == activeKey) selected = row;
+        if (service.provider == "cuneiform") {
+            // Cuneiform's languages are fixed: one entry for each
+            for (const auto &code : cuneiformLanguages) {
+                textEngine->addItem(tr("Cuneiform %1 (local)").arg(cuneiformLanguageName(code)), key);
+                const auto index = textEngine->count() - 1;
+                textEngine->setItemData(index, code, LocalLanguageRole);
+                textEngine->setItemData(index, tr("Local Cuneiform language: %1").arg(code), Qt::ToolTipRole);
+                if (key == activeKey && CuneiformEngine::modelLanguage(service.language) == code) selected = index;
+            }
+            continue;
+        }
         if (service.provider != "tesseract") continue;
         const int firstLanguageRow = textEngine->count();
         for (const auto &language : localLanguages) {
@@ -487,7 +504,7 @@ void OcrServicesDialog::refresh() {
     const auto &textService=text==entries.end() ? primary : *text;
     textPanel->setService(textService); formulaPanel->setService(formulaService());
     {const QSignalBlocker block(textLanguage); textLanguage->setText(textService.language);}
-    textLanguage->setReadOnly(textService.provider!="tesseract" && textService.provider!="paddleocr");
+    textLanguage->setReadOnly(textService.provider!="tesseract" && textService.provider!="cuneiform" && textService.provider!="paddleocr");
     textLanguage->setToolTip(textLanguage->isReadOnly() ? tr("Language reported by this model.") : tr("Language used by the selected text model."));
     summary->setText(enabled>3 ? tr("Select at most three companion text engines before saving.") : tr("Comparison engines selected: %1 of 3").arg(enabled));
     textPanel->addLanguage->setEnabled(!busy);

@@ -60,6 +60,7 @@ private:
     QFutureWatcher<QList<OcrLanguageChoice>> languageWatcher;
     QList<OcrLanguageChoice> localLanguages;
     QStringList hiddenLanguages;
+    QStringList cuneiformLanguages;	// what cuneiform -l lists
     std::stop_source stop;
     bool opened=false,busy=false,filling=false;
 };

@@ -31,6 +31,7 @@
 #include "pagegeometry.h"
 #include "remoteocrengine.h"
 #include "tesseractengine.h"
+#include "cuneiformengine.h"
 #include "aireviewdialog.h"
 #include "regiongeometry.h"
 #include "spellhighlighter.h"
@@ -1718,8 +1719,9 @@ MainWindow::MainWindow()
         if (restored) {
             processor.setEngine(std::move(*restored));
             const bool local=service.provider=="tesseract";
-            languageEdit->setText(service.language.isEmpty() ? (local ? QStringLiteral("eng") : QStringLiteral("auto")) : service.language);
-            languageEdit->setReadOnly(!local && service.provider!="paddleocr");
+            const bool cuneiform=service.provider=="cuneiform";
+            languageEdit->setText(service.language.isEmpty() ? (local || cuneiform ? QStringLiteral("eng") : QStringLiteral("auto")) : service.language);
+            languageEdit->setReadOnly(!local && !cuneiform && service.provider!="paddleocr");
             languagePickerAction->setEnabled(local);
         }
     }
@@ -2837,8 +2839,10 @@ void MainWindow::configureOcrServices()
         }
         const bool local=selected->provider=="tesseract";
         languageEdit->setText(local ? processing::TesseractEngine::modelLanguage(selected->language.isEmpty() ? current.language : selected->language) : selected->language.isEmpty() ? QStringLiteral("auto") : selected->language);
-        languageEdit->setReadOnly(!local && selected->provider!="paddleocr");
-        languageEdit->setToolTip(local ? tr("Tesseract languages, for example rus+eng.") : tr("Language reported by the selected OCR service."));
+        const bool cuneiform=selected->provider=="cuneiform";
+        if (cuneiform) languageEdit->setText(processing::CuneiformEngine::modelLanguage(selected->language.isEmpty() ? current.language : selected->language));
+        languageEdit->setReadOnly(!local && !cuneiform && selected->provider!="paddleocr");
+        languageEdit->setToolTip(local ? tr("Tesseract languages, for example rus+eng.") : cuneiform ? tr("A Cuneiform language, for example ukr, or ruseng for Russian and English.") : tr("Language reported by the selected OCR service."));
         languagePickerAction->setEnabled(local);
     }
     auto primary=dialog.primaryService().value_or(current);

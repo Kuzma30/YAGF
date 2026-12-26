@@ -1,5 +1,6 @@
 #include "parallelocr.h"
 #include "tesseractengine.h"
+#include "cuneiformengine.h"
 #include "recognitionrecorder.h"
 #include <QSet>
 #include <QHash>
@@ -18,6 +19,7 @@ ParallelOcrRun::ParallelOcrRun(std::vector<ComparisonEngine> &engines,const QIma
             core::OcrReading reading; reading.source=service.key(); reading.label=service.label; reading.engine=engine->id(); reading.language=service.language;
             OcrOptions settings=options; settings.progress={}; settings.historyRole="companion"; settings.historySource=service.key();
             if (service.provider=="tesseract") settings.language=TesseractEngine::modelLanguage(service.language.isEmpty() ? options.language : service.language);
+            else if (service.provider=="cuneiform") settings.language=CuneiformEngine::modelLanguage(service.language.isEmpty() ? options.language : service.language);
             else settings.language=service.language.isEmpty() ? QStringLiteral("auto") : service.language;
             qsizetype characters=0; int nextBlock=1;
             try {

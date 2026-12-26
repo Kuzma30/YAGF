@@ -97,6 +97,7 @@ add_library(yagf_ocr STATIC
     src/processing/mathocrengine.cpp src/processing/mathocrengine.h
     src/processing/iocrengine.h
     src/processing/tesseractengine.cpp src/processing/tesseractengine.h
+    src/processing/cuneiformengine.cpp src/processing/cuneiformengine.h
     src/processing/remoteocrengine.cpp src/processing/remoteocrengine.h)
 qt_add_resources(yagf_ocr "local_math" PREFIX "/math" BASE tools FILES tools/math_ocr.py)
 qt_add_resources(yagf_ocr "optional_models" PREFIX "/ocr" BASE service FILES service/optional-models.example.json)
@@ -381,6 +382,10 @@ if(BUILD_TESTING)
     qt_add_executable(ocrengine_tests tests/ocrengine_tests.cpp)
     target_link_libraries(ocrengine_tests PRIVATE yagf_processing)
     add_test(NAME ocrengine_tests COMMAND ocrengine_tests)
+    qt_add_executable(cuneiformengine_tests tests/cuneiformengine_tests.cpp)
+    target_link_libraries(cuneiformengine_tests PRIVATE yagf_processing Qt6::Gui)
+    add_test(NAME cuneiformengine_tests COMMAND cuneiformengine_tests)
+    set_tests_properties(cuneiformengine_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 40)
     qt_add_executable(remoteocrengine_tests tests/remoteocrengine_tests.cpp)
     target_link_libraries(remoteocrengine_tests PRIVATE yagf_ocr Qt6::Network)
     add_test(NAME remoteocrengine_tests COMMAND remoteocrengine_tests)

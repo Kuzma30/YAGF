@@ -44,6 +44,7 @@ approve corrections before exporting your document.
 | Engine or model | Recognition / role | Integration |
 | --- | --- | --- |
 | **Tesseract** | Text OCR with installed language models | Local, default engine |
+| **Cuneiform** | Text OCR in 24 languages (English, Ukrainian, Russian and English together, ...) | Local; needs a Cuneiform that writes TSV (`cuneiform -f tsv`, cuneiform-ai) |
 | **PaddleOCR** | Text OCR | Optional OCR service |
 | **PP-OCRv6 small / medium** | Text OCR with explicit detection and recognition models | Optional Paddle service presets |
 | **PaddleOCR-VL** | Vision-based text and formula recognition | Direct vision server or YAGF bridge |
@@ -121,6 +122,11 @@ For local OCR and PDF processing when using the AppImage or a source install:
 ```sh
 sudo apt install tesseract-ocr tesseract-ocr-eng poppler-utils
 ```
+
+Cuneiform is a second local engine: build it from
+[cuneiform-ai](https://github.com/Kuzma30/cuneiform-ai), put `cuneiform` on
+`PATH`, and choose a "Cuneiform … (local)" model under Recognition settings.
+YAGF reads its word boxes from the TSV that this Cuneiform writes.
 
 Add the language data you need, for example `tesseract-ocr-rus` or
 `tesseract-ocr-deu`. Use `eng+rus` for a mixed English/Russian document.

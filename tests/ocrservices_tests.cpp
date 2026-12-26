@@ -436,7 +436,9 @@ private slots:
         ui::OcrServicesDialog dialog({text1,text2,formula,vision,layout},primary,nullptr,vision);
         auto *text=dialog.findChild<QComboBox *>("textOcrEngine"),*math=dialog.findChild<QComboBox *>("formulaOcrEngine");
         auto *tabs=dialog.findChild<QTabWidget *>("recognitionSettingsTabs");QVERIFY(tabs);QCOMPARE(tabs->currentIndex(),0);
-        QCOMPARE(text->count(),5);QCOMPARE(math->count(),3);
+        // the local Cuneiform entry, and one more for each language when cuneiform is installed
+        int cuneiform=0;for(int i=0;i<text->count();++i)if(text->itemData(i).toString()=="local-cuneiform")++cuneiform;
+        QVERIFY(cuneiform>=1);QCOMPARE(text->count(),5+cuneiform);QCOMPARE(math->count(),3);
         QVERIFY(text->findData(formula.key())<0);QVERIFY(text->findData(layout.key())<0);QVERIFY(math->findData(text1.key())<0);
         QVERIFY(math->itemText(math->findData(formula.key())).contains(formula.model));
         QVERIFY(text->itemText(text->findData(text1.key())).contains(text1.model));
@@ -733,7 +735,8 @@ private slots:
         Server server;QSettings("YAGF","YAGF Revival").setValue("ocr/discoveryHosts",server.url().toString());
         processing::OcrService primary;primary.provider="tesseract";primary.label="Local Tesseract";
         ui::OcrServicesDialog dialog({},primary);dialog.show();auto *table=dialog.findChild<QTableWidget *>("ocrServicesTable");QVERIFY(table);
-        QTRY_COMPARE_WITH_TIMEOUT(table->rowCount(),3,4000);QTRY_VERIFY_WITH_TIMEOUT(dialog.findChild<QPushButton *>("discoverOcrServices")->isEnabled(),4000);
+        QTRY_COMPARE_WITH_TIMEOUT(table->rowCount(),4,4000);
+        QVERIFY(std::ranges::any_of(dialog.services(),[](const auto &s){return s.provider=="cuneiform" && s.key()=="local-cuneiform";}));QTRY_VERIFY_WITH_TIMEOUT(dialog.findChild<QPushButton *>("discoverOcrServices")->isEnabled(),4000);
         int russian=-1,doctr=-1;for(int r=0;r<table->rowCount();++r){if(table->item(r,1)->text()=="Russian model")russian=r;if(table->item(r,1)->text()=="Remote docTR")doctr=r;}
         QVERIFY(russian>=0&&doctr>=0);table->item(doctr,0)->setCheckState(Qt::Checked);table->setCurrentCell(russian,1);dialog.findChild<QPushButton *>("usePrimaryOcrService")->click();
         if (qEnvironmentVariableIsSet("YAGF_CAPTURE_OCR_UI")) {QApplication::processEvents();dialog.grab().save("/tmp/yagf-ocr-services.png");}
