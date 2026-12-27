@@ -37,6 +37,7 @@ QJsonObject preprocessingEvidence(const PreprocessSettings &s,int dpi){
         {"perspective",QJsonArray{m.m11(),m.m12(),m.m13(),m.m21(),m.m22(),m.m23(),m.m31(),m.m32(),m.m33()}}};
     if(!s.restoredPng.isEmpty())out["restored_image_sha256"]=sha256(s.restoredPng);
     if(s.restorationGeometry.isDefined())out["restoration_geometry"]=s.restorationGeometry.toJson();
+    if(!s.lineWarp.displacement.isEmpty())out["line_warp"]=CoordinatePipeline{.sourceSize={1,1},.steps={s.lineWarp}}.toJson();
     return out;
 }
 QJsonObject recognitionHistoryJson(const RecognitionHistory &history,CoordinateFrames *frames){

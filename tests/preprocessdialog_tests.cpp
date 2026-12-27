@@ -60,6 +60,27 @@ private slots:
         QVERIFY(detect);detect->click();QTRY_VERIFY_WITH_TIMEOUT(detect->isEnabled(),5000);QCOMPARE(dialog.settings().quarterTurns,3);
         qputenv("PATH",oldPath);
     }
+    void cleanUpPhoto() {
+        // a page of words photographed aslant on a dark table
+        QImage page(600,800,QImage::Format_RGB32);page.fill(Qt::white);
+        QPainter words(&page);for(int y=60;y<740;y+=30)for(int x=50;x<540;x+=60)words.fillRect(x,y,45,10,Qt::black);words.end();
+        QImage photo(1000,800,QImage::Format_RGB32);photo.fill(QColor(60,50,40));
+        QTransform shot;QVERIFY(QTransform::quadToQuad(QPolygonF(QRectF(0,0,600,800)),QPolygonF{{300,90},{700,60},{760,740},{250,710}},shot));
+        QPainter painter(&photo);painter.setTransform(shot);painter.drawImage(0,0,page);painter.end();
+        PreprocessDialog dialog(photo,{});
+        auto *square=dialog.findChild<QCheckBox *>("squarePage");auto *lines=dialog.findChild<QCheckBox *>("straightenLines");
+        auto *button=dialog.findChild<QPushButton *>("cleanUpPhoto");QVERIFY(square && lines && button);
+        QVERIFY(dialog.settings().perspective.isIdentity());
+        button->click();
+        QVERIFY(square->isChecked());QVERIFY(!dialog.settings().perspective.isIdentity());
+        QVERIFY(dialog.settings().levelShadows);QVERIFY(dialog.settings().adaptiveBinarization);
+        QVERIFY(!lines->isChecked());QVERIFY(dialog.settings().lineWarp.displacement.isEmpty());	// straight already
+        square->click();QVERIFY(dialog.settings().perspective.isIdentity());
+        // a scan has no table around it
+        QImage scan(600,800,QImage::Format_RGB32);scan.fill(Qt::white);
+        PreprocessDialog plain(scan,{});plain.findChild<QCheckBox *>("squarePage")->click();
+        QVERIFY(!plain.findChild<QCheckBox *>("squarePage")->isChecked());QVERIFY(plain.settings().perspective.isIdentity());
+    }
 };
 QTEST_MAIN(PreprocessDialogTests)
 #include "preprocessdialog_tests.moc"

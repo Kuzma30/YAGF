@@ -265,6 +265,15 @@ QImage stretchContrast(const QImage &source)
 
 } // namespace
 
+bool ImageProcessor::validLineWarp(const core::CoordinateStep &warp)
+{
+    const int gw = warp.gridSize.width(), gh = warp.gridSize.height();
+    if (gw < 2 || gh < 2 || gw > 257 || gh > 257 || warp.displacement.size() != gw * gh) return false;
+    return std::ranges::all_of(warp.displacement, [](QPointF d) {
+        return std::isfinite(d.x()) && std::isfinite(d.y()) && std::abs(d.x()) < .25 && std::abs(d.y()) < .25;
+    });
+}
+
 QImage ImageProcessor::normalizedTextPilot(const QImage &pilot)
 {
     // Suppress isolated paper grain before leveling illumination. Keeping the same
@@ -430,6 +439,13 @@ std::expected<core::CoordinatePipeline,QString> ImageProcessor::coordinatePipeli
         pipeline.appendProjective("perspective",mapping,current);
     }
     const int sag=qRound(settings.bendPercent*current.height()/100.);
+    const auto lineWarp=[&] {
+        if(settings.lineWarp.displacement.isEmpty())return true;
+        if(!validLineWarp(settings.lineWarp))return false;
+        core::CoordinateStep step=settings.lineWarp;step.inputSize=step.outputSize=current;
+        for(auto &d:step.displacement)d=QPointF(d.x()*current.width(),d.y()*current.height());
+        pipeline.steps.append(step);return true;
+    };
     if(sag) {
         core::CoordinateStep step;step.operation="dewarp";step.inputSize=current;step.outputSize=QSize(current.width(),current.height()+std::abs(sag));step.gridSize={129,2};
         for(int row=0;row<2;++row)for(int col=0;col<129;++col) {
@@ -437,6 +453,7 @@ std::expected<core::CoordinatePipeline,QString> ImageProcessor::coordinatePipeli
         }
         pipeline.steps.append(step);current=step.outputSize.toSize();
     }
+    if(!lineWarp())return std::unexpected(QStringLiteral("Invalid line warp."));
     if(std::abs(settings.deskewDegrees)>=.01) {
         const auto rotation=QTransform().rotate(-settings.deskewDegrees);
         const auto mapping=QImage::trueMatrix(rotation,current.width(),current.height());
@@ -458,6 +475,8 @@ std::expected<QImage, QString> ImageProcessor::apply(const QImage &source,
         return std::unexpected(QStringLiteral("Page orientation must be a multiple of 90 degrees."));
     if (!std::isfinite(settings.bendPercent) || std::abs(settings.bendPercent) > core::PreprocessSettings::maxBendPercent)
         return std::unexpected(QStringLiteral("Page bend is outside the supported range."));
+    if (!settings.lineWarp.displacement.isEmpty() && !validLineWarp(settings.lineWarp))
+        return std::unexpected(QStringLiteral("Invalid line warp."));
     if (settings.isIdentity()) return source;
     if (static_cast<qint64>(source.width()) * source.height() > 80'000'000)
         return std::unexpected(QStringLiteral("Image is too large to preprocess safely."));
@@ -492,9 +511,15 @@ std::expected<QImage, QString> ImageProcessor::apply(const QImage &source,
         current = flattenBend(current, sag);
         if (current.isNull()) return std::unexpected(QStringLiteral("Could not allocate the straightened page."));
     }
+    if (!settings.lineWarp.displacement.isEmpty())
+        current = warpLines(current, settings.lineWarp).convertToFormat(QImage::Format_ARGB32);
     if (settings.denoise) current = medianDenoise(current).convertToFormat(QImage::Format_ARGB32);
     if (settings.autoContrast) current = stretchContrast(current);
-    if (settings.adaptiveBinarization) current = adaptiveBinarize(current, settings.inkThreshold).convertToFormat(QImage::Format_ARGB32);
+    // after levelling, one threshold parts ink from paper: the local one,
+    // made for paper as photographed, makes levelled letters bold
+    if (settings.adaptiveBinarization)
+        current = (settings.levelShadows ? levelledBinary(current) : adaptiveBinarize(current, settings.inkThreshold))
+                      .convertToFormat(QImage::Format_ARGB32);
     if (std::abs(settings.deskewDegrees) >= 0.01) {
         QTransform rotation;
         rotation.rotate(-settings.deskewDegrees);

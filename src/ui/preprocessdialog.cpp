@@ -93,10 +93,53 @@ PreprocessDialog::PreprocessDialog(const QImage &source, core::PreprocessSetting
     curvature->addWidget(detectBend);
     curvature->addStretch();
     layout->addLayout(curvature);
+    pagePerspective = initial.perspective;
+    lineWarp = initial.lineWarp;
+    auto *photo = new QHBoxLayout;
+    pageCheck = new QCheckBox(tr("Square the page"), this);
+    pageCheck->setObjectName(QStringLiteral("squarePage"));
+    pageCheck->setToolTip(tr("Find the edges of a photographed page against a darker table and draw it square on, at its true proportions."));
+    pageCheck->setChecked(!initial.perspective.isIdentity());
+    linesCheck = new QCheckBox(tr("Straighten lines"), this);
+    linesCheck->setObjectName(QStringLiteral("straightenLines"));
+    linesCheck->setToolTip(tr("Make text lines curved near a book's spine straight, following the lines themselves."));
+    linesCheck->setChecked(!initial.lineWarp.displacement.isEmpty());
+    auto *photoButton = new QPushButton(tr("Clean up photo"), this);
+    photoButton->setObjectName(QStringLiteral("cleanUpPhoto"));
+    photoButton->setToolTip(tr("Square the page, level its lighting, make it black and white and straighten its lines, each where the photo needs it."));
+    photo->addWidget(new QLabel(tr("Photo:"), this));
+    photo->addWidget(pageCheck);
+    photo->addWidget(linesCheck);
+    photo->addWidget(photoButton);
+    photo->addStretch();
+    layout->addLayout(photo);
+    connect(pageCheck, &QCheckBox::clicked, this, [this](bool on) {
+        if (on) findPage(); else pagePerspective = {};
+        if (linesCheck->isChecked()) findLines();
+        refreshPreview();
+    });
+    connect(linesCheck, &QCheckBox::clicked, this, [this](bool on) {
+        if (on) findLines(); else lineWarp = {};
+        refreshPreview();
+    });
+    connect(photoButton, &QPushButton::clicked, this, [this] {
+        pageCheck->setChecked(true);
+        findPage();
+        const QString page = messageLabel->text();
+        shadowCheck->setChecked(true);
+        binaryCheck->setChecked(true);
+        inkThreshold = 0;
+        linesCheck->setChecked(true);
+        findLines();
+        messageLabel->setText(page + QLatin1Char(' ') + messageLabel->text());
+        refreshPreview();
+    });
     connect(bendSpin, &QDoubleSpinBox::valueChanged, this, &PreprocessDialog::refreshPreview);
     connect(detectBend, &QPushButton::clicked, this, [this] {
-        const auto upright = processing::ImageProcessor::apply(analysisSource,
-            {.quarterTurns = rotationCombo->currentIndex(), .levelShadows = shadowCheck->isChecked()});
+        auto filters = uprightSettings();
+        filters.bendPercent = 0;
+        filters.levelShadows = shadowCheck->isChecked();
+        const auto upright = processing::ImageProcessor::apply(analysisSource, filters);
         if (!upright) { messageLabel->setText(upright.error()); return; }
         const auto bend = processing::ImageProcessor::estimateBendPercent(*upright);
         if (bend) {
@@ -133,7 +176,12 @@ PreprocessDialog::PreprocessDialog(const QImage &source, core::PreprocessSetting
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     layout->addWidget(buttons);
     connect(binaryCheck, &QCheckBox::toggled, this, &PreprocessDialog::refreshPreview);
-    connect(rotationCombo, &QComboBox::currentIndexChanged, this, [this] { angleSpin->setValue(0); bendSpin->setValue(0); refreshPreview(); });
+    connect(rotationCombo, &QComboBox::currentIndexChanged, this, [this] {
+        angleSpin->setValue(0); bendSpin->setValue(0);
+        pagePerspective = {}; pageCheck->setChecked(false);
+        lineWarp = {}; linesCheck->setChecked(false);
+        refreshPreview();
+    });
     connect(angleSpin, &QDoubleSpinBox::valueChanged, this, &PreprocessDialog::refreshPreview);
     const auto changedFilter = [this] { inkThreshold = 0; refreshPreview(); };
     connect(shadowCheck, &QCheckBox::toggled, this, changedFilter);
@@ -142,6 +190,8 @@ PreprocessDialog::PreprocessDialog(const QImage &source, core::PreprocessSetting
     connect(resetButton, &QPushButton::clicked, this, [this] {
         inkThreshold = 0;
         bendSpin->setValue(0);
+        pagePerspective = {}; pageCheck->setChecked(false);
+        lineWarp = {}; linesCheck->setChecked(false);
         shadowCheck->setChecked(false);
         rotationCombo->setCurrentIndex(0);
         binaryCheck->setChecked(false);
@@ -188,9 +238,10 @@ PreprocessDialog::~PreprocessDialog()
 
 void PreprocessDialog::detectSkew()
 {
-    const auto rotated = processing::ImageProcessor::apply(analysisSource,
-        {.quarterTurns = rotationCombo->currentIndex(), .bendPercent = bendSpin->value(),
-         .levelShadows = shadowCheck->isChecked()});
+    auto filters = uprightSettings();
+    filters.levelShadows = shadowCheck->isChecked();
+    filters.lineWarp = lineWarp;
+    const auto rotated = processing::ImageProcessor::apply(analysisSource, filters);
     if (!rotated) { messageLabel->setText(rotated.error()); return; }
     const auto assessment = processing::ImageProcessor::assess(*rotated);
     if (!assessment) { messageLabel->setText(assessment.error()); return; }
@@ -238,19 +289,56 @@ void PreprocessDialog::detectOrientation()
     }));
 }
 
+// The page turned, squared and bent as set, before its lines are straightened
+core::PreprocessSettings PreprocessDialog::uprightSettings() const
+{
+    return {.quarterTurns = rotationCombo->currentIndex(), .bendPercent = bendSpin->value(), .perspective = pagePerspective};
+}
+
+void PreprocessDialog::findPage()
+{
+    pagePerspective = {};
+    const auto upright = processing::ImageProcessor::apply(analysisSource, {.quarterTurns = rotationCombo->currentIndex()});
+    if (!upright) { messageLabel->setText(upright.error()); pageCheck->setChecked(false); return; }
+    if (const auto found = processing::ImageProcessor::detectPagePerspective(*upright)) {
+        pagePerspective = *found;
+        messageLabel->setText(tr("Page found and squared."));
+    } else {
+        pageCheck->setChecked(false);
+        messageLabel->setText(tr("No page edges clear enough against the table: the page is left as it is."));
+    }
+}
+
+void PreprocessDialog::findLines()
+{
+    lineWarp = {};
+    const auto upright = processing::ImageProcessor::apply(analysisSource, uprightSettings());
+    if (!upright) { messageLabel->setText(upright.error()); linesCheck->setChecked(false); return; }
+    if (const auto found = processing::ImageProcessor::estimateLineWarp(*upright)) {
+        lineWarp = *found;
+        messageLabel->setText(tr("Text lines straightened."));
+    } else {
+        linesCheck->setChecked(false);
+        messageLabel->setText(tr("The text lines are straight already, or too few to tell."));
+    }
+}
+
 core::PreprocessSettings PreprocessDialog::settings() const
 {
     auto result=retainedSettings;
     result.deskewDegrees=angleSpin->value();result.autoContrast=contrastCheck->isChecked();result.denoise=denoiseCheck->isChecked();
     result.quarterTurns=rotationCombo->currentIndex();result.adaptiveBinarization=binaryCheck->isChecked();
     result.inkThreshold=binaryCheck->isChecked()?inkThreshold:0;result.bendPercent=bendSpin->value();result.levelShadows=shadowCheck->isChecked();
+    result.perspective=pageCheck->isChecked()?pagePerspective:QTransform{};
+    result.lineWarp=linesCheck->isChecked()?lineWarp:core::CoordinateStep{};
     return result;
 }
 
 void PreprocessDialog::refreshPreview()
 {
     const auto filters = settings();
-    const bool usePilot = filters.inkThreshold || filters.levelShadows || filters.bendPercent != 0;
+    const bool usePilot = filters.inkThreshold || filters.levelShadows || filters.bendPercent != 0 ||
+                          !filters.perspective.isIdentity() || !filters.lineWarp.displacement.isEmpty();
     const auto preview = processing::ImageProcessor::apply(usePilot ? analysisSource : previewSource, filters);
     if (!preview) {
         messageLabel->setText(preview.error());

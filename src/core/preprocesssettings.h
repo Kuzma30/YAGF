@@ -22,11 +22,14 @@ struct PreprocessSettings {
     QByteArray restoredPng; // Full page before rotation and tonal preprocessing.
     CoordinatePipeline restorationGeometry; // Original raster -> restored raster, when geometry changed.
     QTransform perspective; // Upright normalized coordinates -> normalized output coordinates.
+    // Text lines curved near a book's spine made straight: a displacement grid
+    // in unit coordinates (input and output 1 x 1), applied after the bend.
+    CoordinateStep lineWarp;
 
     bool operator==(const PreprocessSettings &) const = default;
     [[nodiscard]] bool isIdentity() const
     {
-        return std::abs(deskewDegrees) < 0.01 && !autoContrast && !denoise && quarterTurns == 0 && !adaptiveBinarization && bendPercent == 0 && !levelShadows && restoredPng.isEmpty() && perspective.isIdentity();
+        return std::abs(deskewDegrees) < 0.01 && !autoContrast && !denoise && quarterTurns == 0 && !adaptiveBinarization && bendPercent == 0 && !levelShadows && restoredPng.isEmpty() && perspective.isIdentity() && lineWarp.displacement.isEmpty();
     }
 };
 

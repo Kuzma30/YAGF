@@ -31,6 +31,10 @@ approve corrections before exporting your document.
   damaged scans, edit regions, and recognize individual blocks or entire books.
   Saved coordinate transforms preserve text and corrections as geometry changes.
   Import images, PDFs, DjVu files, multi-page TIFF files (a page each), scanner pages, and clipboard images.
+  Photographed pages: **Improve page quality → Clean up photo** finds the page
+  against the table and draws it square on at its true proportions, levels
+  uneven lighting, makes it black and white, and straightens text lines
+  curved near a book's spine; each step only where the photo needs it.
 - **Learning and evaluation.** Teach recurring symbol errors, adapt native OCR
   profiles from reviewed examples, and compare pipelines using CER/WER and timing
   measurements in the experiments window or `yagf2-benchmark` CLI.

@@ -75,7 +75,7 @@ add_library(yagf_imaging STATIC
     src/processing/formulagrowth.cpp src/processing/formulagrowth.h
     src/processing/pagerestoration.cpp src/processing/pagerestoration.h
     src/processing/pagesource.cpp src/processing/pagesource.h
-    src/processing/imageprocessor.cpp src/processing/imageprocessor.h src/processing/pagebend.cpp
+    src/processing/imageprocessor.cpp src/processing/imageprocessor.h src/processing/pagebend.cpp src/processing/photopage.cpp
     src/processing/symbolshape.cpp src/processing/symbolshape.h)
 target_link_libraries(yagf_imaging PUBLIC yagf_core Qt6::Gui PRIVATE yagf_tiff ${OpenCV_LIBS})
 target_include_directories(yagf_imaging PUBLIC src/processing)

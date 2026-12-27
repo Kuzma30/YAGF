@@ -2543,10 +2543,10 @@ void MainWindow::improveCurrentPage()
     auto proposed = dialog.settings();
     proposed.restoredPng = current.restoredPng;
     proposed.restorationGeometry=current.restorationGeometry;
-    proposed.perspective=current.perspective;
     if (proposed == current) return;
     const bool geometryChanged = std::abs(proposed.deskewDegrees - current.deskewDegrees) >= 0.01 ||
-                                 proposed.quarterTurns != current.quarterTurns || proposed.bendPercent != current.bendPercent;
+                                 proposed.quarterTurns != current.quarterTurns || proposed.bendPercent != current.bendPercent ||
+                                 proposed.perspective != current.perspective || !(proposed.lineWarp == current.lineWarp);
     applyPagePreprocessing(proposed, geometryChanged);
 }
 

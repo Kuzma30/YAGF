@@ -26,6 +26,19 @@ public:
         QSize sourceSize, const core::PreprocessSettings &settings, int pdfDpi = 0);
     [[nodiscard]] static QImage normalizedTextPilot(const QImage &pilot);
     [[nodiscard]] static std::optional<double> estimateBendPercent(const QImage &upright);
+    // A photographed page against a darker table: the perspective that draws
+    // it square on, at its true proportions (PreprocessSettings::perspective);
+    // nothing when the photo shows no clear page edges (src/processing/photopage.cpp).
+    [[nodiscard]] static std::optional<QTransform> detectPagePerspective(const QImage &upright);
+    // Text lines curved near a book's spine: the vertical shift, on a grid in
+    // unit coordinates, that makes them straight (PreprocessSettings::lineWarp);
+    // nothing when they are straight already or too few to tell.
+    [[nodiscard]] static std::optional<core::CoordinateStep> estimateLineWarp(const QImage &upright);
+    // The page drawn by a line warp (grey).
+    [[nodiscard]] static QImage warpLines(const QImage &source, const core::CoordinateStep &warp);
+    [[nodiscard]] static bool validLineWarp(const core::CoordinateStep &warp);
+    // A page with its shadows levelled, black and white by one threshold (Otsu's).
+    [[nodiscard]] static QImage levelledBinary(const QImage &levelled);
     // Estimate ink/paper separation from confident word boxes on the same pilot image.
     [[nodiscard]] static int estimateInkThreshold(const QImage &pilot, const QVector<QRect> &words);
     // Inspect a 150-DPI pilot; small printed components request a higher render DPI.

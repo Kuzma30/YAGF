@@ -29,6 +29,9 @@ private:
     void detectSkew();
     void detectOrientation();
     void analyzeText();
+    void findPage();
+    void findLines();
+    [[nodiscard]] core::PreprocessSettings uprightSettings() const;
     QString pilotLanguage;
     int inkThreshold;
     core::PreprocessSettings retainedSettings;
@@ -40,6 +43,10 @@ private:
     QCheckBox *binaryCheck;
     QCheckBox *shadowCheck;
     QDoubleSpinBox *bendSpin;
+    QCheckBox *pageCheck;
+    QCheckBox *linesCheck;
+    QTransform pagePerspective;
+    core::CoordinateStep lineWarp;
     QPushButton *orientationButton;
     QFutureWatcher<std::expected<processing::PageOrientation, processing::OcrError>> orientationWatcher;
     std::stop_source orientationStop;

@@ -515,6 +515,8 @@ QJsonObject OcrDocument::toJson(bool includeRestoredPixels) const
             const auto &m=page.preprocessing.perspective;
             preprocessing["perspective"]=QJsonArray{m.m11(),m.m12(),m.m13(),m.m21(),m.m22(),m.m23(),m.m31(),m.m32(),m.m33()};
         }
+        if(!page.preprocessing.lineWarp.displacement.isEmpty())
+            preprocessing["line_warp"]=CoordinatePipeline{.sourceSize={1,1},.steps={page.preprocessing.lineWarp}}.toJson();
         item["preprocessing"]=preprocessing;
         if (!page.recognitionEvidence.isEmpty()) {
             QJsonArray evidence;
@@ -673,6 +675,14 @@ bool OcrDocument::fromJson(const QJsonObject &json, OcrDocument *result, QString
                 QJsonObject mapping{{"source_unit","pixels"},{"source_size",QJsonArray{1,1}},{"steps",QJsonArray{QJsonObject{
                     {"operation","perspective"},{"input",QJsonArray{1,1}},{"output",QJsonArray{1,1}},{"matrix",settings["perspective"]}}}}};
                 auto parsed=CoordinatePipeline::fromJson(mapping);if(!parsed)return fail(parsed.error());page.preprocessing.perspective=parsed->steps.first().projective;
+            }
+            if(settings.contains("line_warp")) {
+                if(!settings["line_warp"].isObject())return fail(QStringLiteral("Invalid line warp."));
+                auto parsed=CoordinatePipeline::fromJson(settings["line_warp"].toObject());
+                if(!parsed || parsed->steps.size()!=1 || parsed->steps.first().displacement.isEmpty() ||
+                   parsed->steps.first().inputSize!=QSizeF(1,1) || parsed->steps.first().outputSize!=QSizeF(1,1))
+                    return fail(QStringLiteral("Invalid line warp."));
+                page.preprocessing.lineWarp=parsed->steps.first();
             }
             if (settings.contains("quarter_turns") &&
                 (!integer(settings, "quarter_turns", &page.preprocessing.quarterTurns) ||

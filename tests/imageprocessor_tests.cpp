@@ -10,6 +10,7 @@
 #include <cmath>
 
 using yagf::core::PreprocessSettings;
+namespace core = yagf::core;
 using yagf::processing::ImageProcessor;
 
 int main()
@@ -135,4 +136,97 @@ int main()
     assert(rotate && rotate->size()==QSize(900,1200));
     assert(!ImageProcessor::apply(uneven,{.quarterTurns=4}));
 
+    // A printed page: words of letter-sized marks in lines, each line's
+    // middle drawn 'drop(x)' lower than its place.
+    const auto printed = [](QSize size, auto drop) {
+        QImage page(size, QImage::Format_RGB32);
+        page.fill(Qt::white);
+        QPainter painter(&page);
+        for (int line = 0; line < 30; ++line)
+            for (int x = 80; x + 10 < size.width() - 80; x += 16) {
+                if (x / 16 % 6 == 5) continue;	// between words
+                const int y = 90 + line * 44 + qRound(drop(x + 6.));
+                painter.fillRect(x, y, 12, 16 + (x / 16 % 3 == 0 ? 6 : 0), Qt::black);
+            }
+        return page;
+    };
+    const auto flatPage = printed(QSize(1200, 1500), [](double) { return 0.; });
+    const auto curl = [](double x) { return x > 750 ? 36 * std::pow((x - 750) / 370, 2) : 0.; };
+    const auto curled = printed(QSize(1200, 1500), curl);
+
+    // The page photographed from aside, on a dark table: found, and drawn
+    // square on at its proportions (1200 x 1500).
+    QImage photo(1600, 1200, QImage::Format_RGB32);
+    photo.fill(QColor(70, 60, 50));
+    QTransform shot;
+    // a 0.8 x 1.0 page turned 28° and 12° away, before a camera of focal length 1300 pixels
+    QPolygonF corners;
+    for (const auto &[px, py] : {std::pair{-.4, -.5}, {.4, -.5}, {.4, .5}, {-.4, .5}}) {
+        const double a = 28 * M_PI / 180, b = 12 * M_PI / 180;
+        const double y1 = py * std::cos(a), z1 = py * std::sin(a);
+        const double x2 = px * std::cos(b) + z1 * std::sin(b), z2 = -px * std::sin(b) + z1 * std::cos(b);
+        corners << QPointF(800 + 1300 * x2 / (1.55 + z2), 600 + 1300 * y1 / (1.55 + z2));
+    }
+    assert(QTransform::quadToQuad(QPolygonF(QRectF(0, 0, 1200, 1500)), corners, shot));
+    {
+        QPainter painter(&photo);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.setTransform(shot);
+        painter.drawImage(0, 0, flatPage);
+    }
+    const auto squaring = ImageProcessor::detectPagePerspective(photo);
+    assert(squaring);
+    const auto toPixels = [](QPointF unit) { return QPointF(unit.x() * 1600, unit.y() * 1200); };
+    QPolygonF square;
+    for (const auto &c : corners) square << toPixels(squaring->map(QPointF(c.x() / 1600, c.y() / 1200)));
+    const double squareWidth = square[1].x() - square[0].x(), squareHeight = square[3].y() - square[0].y();
+    assert(std::abs(square[0].x() - square[3].x()) < 8 && std::abs(square[1].x() - square[2].x()) < 8);
+    assert(std::abs(square[0].y() - square[1].y()) < 8 && std::abs(square[3].y() - square[2].y()) < 8);
+    assert(std::abs(squareWidth / squareHeight - 0.8) < 0.04);
+    const auto squared = ImageProcessor::apply(photo, {.perspective = *squaring});
+    assert(squared && squared->size() == photo.size());
+    // the page's words in their places on it
+    const QPointF word = square[0] + QPointF(85 * squareWidth / 1200, 95 * squareHeight / 1500);
+    int darkest = 255;	// the corners are found on a copy about 512 pixels long
+    for (int dy = -12; dy <= 12; ++dy)
+        for (int dx = -12; dx <= 12; ++dx) darkest = std::min(darkest, qGray(squared->pixel(word.toPoint() + QPoint(dx, dy))));
+    assert(darkest < 128 && qGray(squared->pixel(word.toPoint() - QPoint(40, 40))) > 200);
+    // scans and a page filling the photo stay as they are
+    assert(!ImageProcessor::detectPagePerspective(flatPage));
+    assert(!ImageProcessor::detectPagePerspective(blank));
+
+    // Lines curved towards the spine: made straight, and the words' places
+    // map with them.
+    assert(!ImageProcessor::estimateLineWarp(flatPage));
+    const auto warp = ImageProcessor::estimateLineWarp(curled);
+    assert(warp && warp->operation == QStringLiteral("dewarp-lines") && ImageProcessor::validLineWarp(*warp));
+    PreprocessSettings straighten{.lineWarp = *warp};
+    const auto straight = ImageProcessor::apply(curled, straighten);
+    assert(straight && straight->size() == curled.size());
+    for (int line : {3, 15, 26}) {
+        const int middle = 90 + line * 44 + 8;
+        for (int x : {1029, 1077, 1093}) {	// letters at the right, 20..31 pixels lower before
+            assert(qGray(curled.pixel(x, middle)) > 128);
+            assert(qGray(straight->pixel(x, middle)) < 128);
+        }
+    }
+    const auto mapping = ImageProcessor::coordinatePipeline(curled.size(), straighten);
+    assert(mapping && mapping->validate());
+    const QPointF source0(1093, 90 + 15 * 44 + 8 + curl(1093)), straight0(1093, 90 + 15 * 44 + 8);
+    const auto mapped = mapping->fromSource(source0);
+    assert(mapped && std::hypot(mapped->x() - straight0.x(), mapped->y() - straight0.y()) < 4);
+    const auto back = mapping->toSource(straight0);
+    assert(back && std::hypot(back->x() - source0.x(), back->y() - source0.y()) < 4);
+    core::CoordinateStep broken = *warp;
+    broken.displacement.removeLast();
+    assert(!ImageProcessor::apply(curled, {.lineWarp = broken}));
+
+    // levelled and black and white: one threshold
+    const auto photoPage = ImageProcessor::apply(uneven, {.adaptiveBinarization = true, .levelShadows = true});
+    assert(photoPage);
+    for (int y = 0; y < photoPage->height(); y += 7)
+        for (int x = 0; x < photoPage->width(); x += 7) {
+            const int g = qGray(photoPage->pixel(x, y));
+            assert(g == 0 || g == 255);
+        }
 }

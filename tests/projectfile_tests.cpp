@@ -36,6 +36,8 @@ int main()
     original.page(1)->words[0].italic = true;
     original.page(1)->words[0].fontSizePt = 15;
     original.page(1)->preprocessing = {.deskewDegrees = 1.5, .autoContrast = true, .denoise = false, .quarterTurns = 3, .adaptiveBinarization = true, .inkThreshold = 31, .bendPercent = -3.5, .levelShadows = true};
+    original.page(1)->preprocessing.lineWarp = {.operation = QStringLiteral("dewarp-lines"), .inputSize = {1, 1}, .outputSize = {1, 1},
+        .gridSize = {2, 2}, .displacement = {{0, 0}, {0, .015625}, {0, -.03125}, {0, .0078125}}};
     original.page(1)->sourceWidth = 198;
     original.page(1)->sourceHeight = 98;
     original.page(1)->imageRegions = {{QStringLiteral("selected-area"), QRect(5, 8, 95, 60)}};
@@ -61,6 +63,7 @@ int main()
     assert(loaded.language == original.language);
     assert(loaded.context == original.context);
     assert(loaded.page(1)->words.size() == 1);
+    assert(loaded.page(1)->preprocessing.lineWarp == original.page(1)->preprocessing.lineWarp);
     assert(loaded.page(1)->words.at(0).text == QStringLiteral("earth"));
     assert(loaded.page(1)->words.at(0).originalText == QStringLiteral("world"));
     assert(loaded.page(1)->words.at(0).bounds == QRect(10, 20, 30, 12));
