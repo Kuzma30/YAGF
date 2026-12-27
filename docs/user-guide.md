@@ -135,6 +135,10 @@ Right-click a page miniature or an empty area of the page preview and choose **C
 
 Corrected layout is the default. Enable **Tools → Recognition → Use raw OCR output** to use Tesseract's raw text and reading order without automatic block-layout correction or formula recognition. This applies to page, block and batch recognition and is saved in the project. Turn it off to return to corrected layout.
 
+### Tables
+
+Draw a block around a table, right-click it (or its thumbnail) and choose **Block content → Table**; the block is outlined in teal. On **Recognize**, Cuneiform reads the block as one table, whatever engine reads the rest of the page: a ruled grid keeps its cells, including cells merged across rows or columns, and a table without rules is split into columns where its words line up, a row for each line. The page's own reading leaves the block out, as it does pictures. The result is one table region, written as a table by the HTML, LaTeX and Word exports. This needs Cuneiform from cuneiform-ai 1.2 or later on `PATH` (`cuneiform -f` lists `cells`); with another Cuneiform, or none, YAGF warns and reads the block as text.
+
 ### Local math OCR
 
 Open [the two-equation example](../examples/math-review/equations.yagf.json) and click **Recognize**. The project enables **Math only** in the **Recognize** dropdown. Use this option for a page or selection made up entirely of equations. Each separated row of printed mathematics becomes an editable LaTeX block. For pages mixing prose and equations, leave **Math only** unchecked. With automatic local recognition, if the formula model is unavailable YAGF keeps the Tesseract reading and the detected block labels for review.

@@ -28,6 +28,16 @@ const QByteArray tsv =
     "5\t1\t1\t1\t1\t1\t10\t20\t50\t12\t99\tПривіт\n"
     "5\t1\t1\t1\t1\t2\t70\t20\t60\t12\t-1\tсвіте\n";
 
+// Cuneiform's cells of a table read with --table: a header over two
+// columns, a cell over two rows (row 2 starts no cell: it goes), an empty
+// cell, and text with an escaped tab and new line
+const QByteArray cells =
+    "page\ttable\trow\tcol\trows\tcols\tleft\ttop\twidth\theight\ttext\n"
+    "1\t1\t0\t0\t1\t2\t5\t5\t90\t10\tЗерно\n"
+    "1\t1\t1\t0\t3\t1\t5\t20\t40\t10\tПівнічне\\nполе\n"
+    "1\t1\t1\t1\t1\t1\t-1\t-1\t-1\t-1\t\n"
+    "1\t1\t3\t1\t1\t1\t50\t50\t40\t10\t4200\\t т\n";
+
 OcrOptions options(const QString &language)
 {
     OcrOptions result;
@@ -73,6 +83,34 @@ void realCuneiform(const QByteArray &directory)
     assert(page->engineId == QStringLiteral("cuneiform"));
     for (const auto &word : page->words)
         assert(image.rect().contains(word.bounds) && word.bounds.height() > 20);
+
+    // A ruled table of three rows and three columns, read as a table block
+    assert(CuneiformEngine::readsTables());
+    QImage grid(1500, 600, QImage::Format_RGB32);
+    grid.fill(Qt::white);
+    grid.setDotsPerMeterX(11811);
+    grid.setDotsPerMeterY(11811);
+    const QStringList texts{"Season", "Flour", "Price", "Spring", "1250", "12.50", "Winter", "420", "14.20"};
+    {
+        QPainter painter(&grid);
+        painter.setPen(QPen(Qt::black, 4));
+        for (int i = 0; i <= 3; ++i) {
+            painter.drawLine(50, 50 + i * 160, 1450, 50 + i * 160);
+            painter.drawLine(50 + i * 466, 50, 50 + i * 466, 530);
+        }
+        QFont font(QStringLiteral("DejaVu Serif"));
+        font.setPixelSize(56);
+        painter.setFont(font);
+        for (int i = 0; i < 9; ++i)
+            painter.drawText(QRect(80 + (i % 3) * 466, 60 + (i / 3) * 160, 420, 140), Qt::AlignVCenter, texts[i]);
+    }
+    auto table = engine.recognizeTable(grid, options(QStringLiteral("en")), stop.get_token());
+    if (!table) qFatal("cuneiform table: %s", qPrintable(table.error().message));
+    qInfo("cuneiform table: %s", qPrintable(QString(table->text).replace('\t', " | ").replace('\n', " / ")));
+    assert(table->rows == 3 && table->columns == 3 && table->layout.size() == 3);
+    const auto rows = table->text.split('\n');
+    assert(rows.size() == 3 && rows[0].split('\t') == QStringList({"Season", "Flour", "Price"}));
+    assert(rows[2].split('\t').first() == QStringLiteral("Winter"));
 }
 
 } // namespace
@@ -98,6 +136,9 @@ int main(int argc, char **argv)
         "#!/bin/sh\n"
         "if [ $# = 0 ]; then echo 'Usage: cuneiform [-l language -f format --deskew auto|off --orientation auto|off] imagefile'; exit 0; fi\n"
         "if [ \"$1\" = -l ] && [ $# = 1 ]; then echo 'Supported languages: eng ger rus ukr ruseng.'; exit 1; fi\n"
+        "if [ \"$1\" = -f ] && [ $# = 1 ]; then printf 'Supported formats:\\n    tsv    words\\n    cells  table cells\\n'; exit 1; fi\n"
+        "if [ \"$4\" = cells ]; then [ \"$2\" = \"$TEST_LANGUAGE\" ] && [ \"$7\" = --table ] && [ \"$8\" = --deskew ] && [ -s \"${12}\" ] || exit 5;"
+        " cp \"$TEST_CELLS_FILE\" \"$6\"; exit 0; fi\n"
         "[ \"$1\" = -l ] && [ \"$2\" = \"$TEST_LANGUAGE\" ] && [ \"$3\" = -f ] && [ \"$4\" = tsv ] && [ \"$5\" = -o ] || exit 2\n"
         "[ \"$7\" = --deskew ] && [ \"$8\" = off ] && [ \"$9\" = --orientation ] && [ \"${10}\" = off ] || exit 4\n"
         "[ -s \"${11}\" ] || exit 3\n"
@@ -105,6 +146,11 @@ int main(int argc, char **argv)
         "cp \"$TEST_TSV_FILE\" \"$6\"\n");
     qputenv("PATH", QFile::encodeName(directory.path()) + ':' + qgetenv("PATH"));
     qputenv("TEST_TSV_FILE", QFile::encodeName(fixturePath));
+    const QString cellsPath = directory.filePath(QStringLiteral("result.cells"));
+    QFile cellsFixture(cellsPath);
+    assert(cellsFixture.open(QIODevice::WriteOnly) && cellsFixture.write(cells) == cells.size());
+    cellsFixture.close();
+    qputenv("TEST_CELLS_FILE", QFile::encodeName(cellsPath));
 
     const auto languages = installedCuneiformLanguages();
     assert(languages && *languages == QStringList({"eng", "ger", "rus", "ukr", "ruseng"}));
@@ -144,6 +190,21 @@ int main(int argc, char **argv)
     const auto old = CuneiformEngine::parseTsv("Привіт світе\n", QSize(200, 100), options(QStringLiteral("eng")));
     assert(!old && old.error().message.contains(QStringLiteral("tsv format")));
 
+    // Table cells to YAGF's table: a line a row, tabs between its cells,
+    // the spans in the layout; the row no cell starts in is left out
+    auto parsedTable = CuneiformEngine::parseCells(cells);
+    assert(parsedTable && parsedTable->rows == 3 && parsedTable->columns == 2);
+    assert(parsedTable->text == QStringLiteral("Зерно\nПівнічне поле\t\n4200 т"));
+    assert(yagf::core::OcrRegion::validTableLayout(parsedTable->layout));
+    const auto layout = parsedTable->layout;
+    assert(layout.size() == 3 && layout[0].toArray()[0].toObject()["colspan"].toInt() == 2);
+    assert(layout[1].toArray().size() == 2 && layout[1].toArray()[0].toObject()["rowspan"].toInt() == 2);
+    assert(layout[2].toArray()[0].toObject()["rowspan"].toInt() == 1);
+    assert(!CuneiformEngine::parseCells("level\tpage_num\n"));
+    assert(!CuneiformEngine::parseCells("page\ttable\trow\tcol\trows\tcols\tleft\ttop\twidth\theight\ttext\n"));
+    assert(!CuneiformEngine::parseCells("page\ttable\trow\tcol\trows\tcols\tleft\ttop\twidth\theight\ttext\n1\t1\t0\t0\t0\t1\t0\t0\t1\t1\tx\n"));
+    assert(CuneiformEngine::readsTables());
+
     // A run through the subprocess
     QImage image(200, 100, QImage::Format_ARGB32);
     image.fill(Qt::white);
@@ -155,6 +216,10 @@ int main(int argc, char **argv)
     assert(page && page->words.size() == 2 && page->words[1].text == QStringLiteral("світе"));
     assert(engine.lastStructuredOutput()[QStringLiteral("language")].toString() == QStringLiteral("ukr"));
     assert(engine.lastStructuredOutput()[QStringLiteral("format")].toString() == QStringLiteral("tesseract-tsv"));
+    // a table block: cuneiform --table -f cells
+    auto read = engine.recognizeTable(image, options(QStringLiteral("uk")), stop.get_token());
+    assert(read && read->rows == 3 && read->text.startsWith(QStringLiteral("Зерно\n")));
+    assert(engine.lastStructuredOutput()[QStringLiteral("format")].toString() == QStringLiteral("cuneiform-cells"));
     // a wrong language reaches the stand-in as a failure
     qputenv("TEST_LANGUAGE", "eng");
     assert(!engine.recognize(image, options(QStringLiteral("uk")), stop.get_token()));

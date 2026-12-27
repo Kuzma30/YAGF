@@ -133,6 +133,14 @@ Word document or LaTeX with its own layout, fonts, tables and pictures;
 corrections made in YAGF are not in that output. Export current page offers
 the same formats for one page.
 
+**Table blocks.** Draw a block around a table, right-click it and choose
+**Block content → Table**. Whatever engine reads the page, Cuneiform reads
+that block as one table (`cuneiform --table -f cells`, cuneiform-ai 1.2 or
+later): ruled grids keep their cells and spans, and a table without rules
+gets columns where its words line up. The block becomes a table region,
+which the HTML, LaTeX and Word exports write as a table. Without such a
+Cuneiform, YAGF warns and reads the block as text.
+
 Add the language data you need, for example `tesseract-ocr-rus` or
 `tesseract-ocr-deu`. Use `eng+rus` for a mixed English/Russian document.
 

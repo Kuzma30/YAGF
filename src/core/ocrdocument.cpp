@@ -782,7 +782,7 @@ bool OcrDocument::fromJson(const QJsonObject &json, OcrDocument *result, QString
                 region.autoDetected = item.value("auto_detected").toBool();
                 region.content = item.value("content").toString();
                 if (item.contains("content") && (!item.value("content").isString() ||
-                    !(region.content.isEmpty() || region.content == "text" || region.content == "math" || region.content == "mixed" || region.content == "picture")))
+                    !(region.content.isEmpty() || region.content == "text" || region.content == "math" || region.content == "mixed" || region.content == "picture" || region.content == "table")))
                     return fail(QStringLiteral("Invalid image region content."));
                 region.detectedLabel = item.value("detected_label").toString();
                 region.detectionScore = item.value("detection_score").toDouble(-1);

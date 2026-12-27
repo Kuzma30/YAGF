@@ -134,8 +134,8 @@ std::expected<core::OcrPage, OcrError> CuneiformEngine::parseTsv(
     return page;
 }
 
-std::expected<RecognitionResult, OcrError> CuneiformEngine::recognizeResult(
-    const QImage &image, const OcrOptions &options, std::stop_token stop)
+std::expected<QByteArray, OcrError> CuneiformEngine::run(const QImage &image, const OcrOptions &options,
+    const QString &format, const QStringList &extra, std::stop_token stop)
 {
     runDetails = {};
     structuredOutput = {};
@@ -159,15 +159,14 @@ std::expected<RecognitionResult, OcrError> CuneiformEngine::recognizeResult(
         input.setDotsPerMeterY(11811);
     }
     const QString imagePath = temporary.filePath(QStringLiteral("input.bmp"));
-    const QString outputPath = temporary.filePath(QStringLiteral("output.tsv"));
+    const QString outputPath = temporary.filePath(QStringLiteral("output.") + format);
     if (!input.save(imagePath, "BMP"))
         return std::unexpected(OcrError{QStringLiteral("Could not prepare the OCR image.")});
-    OcrOptions resolved = options;
-    resolved.language = modelLanguage(options.language);
-    if (options.progress) options.progress(QStringLiteral("Reading text with Cuneiform"), 0, 0);
-    QStringList arguments{QStringLiteral("-l"), resolved.language, QStringLiteral("-f"), QStringLiteral("tsv"),
+    const QString language = modelLanguage(options.language);
+    QStringList arguments{QStringLiteral("-l"), language, QStringLiteral("-f"), format,
         QStringLiteral("-o"), outputPath};
     if (options.singleTextLine) arguments << QStringLiteral("--singlecolumn");
+    arguments << extra;
     // YAGF straightens and turns the page before (Preprocess), and the word
     // boxes have to fit the image it shows
     if (turnsPages(executable))
@@ -194,22 +193,133 @@ std::expected<RecognitionResult, OcrError> CuneiformEngine::recognizeResult(
     const QString diagnostics = QString::fromUtf8(process.readAllStandardError()).trimmed();
     runDetails["elapsed_ms"] = static_cast<qint64>(timer.elapsed());
     QFile file(outputPath);
-    const QByteArray tsv = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
-    structuredOutput["format"] = "tesseract-tsv";
+    const QByteArray output = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
     structuredOutput["engine"] = "cuneiform";
-    structuredOutput["language"] = resolved.language;
-    structuredOutput["tsv"] = QString::fromUtf8(tsv);
+    structuredOutput["language"] = language;
     structuredOutput["stderr"] = diagnostics;
     structuredOutput["exit_code"] = process.exitCode();
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
         return std::unexpected(OcrError{QStringLiteral("Cuneiform failed: %1").arg(diagnostics)});
-    auto page = parseTsv(tsv, image.size(), resolved);
+    return output;
+}
+
+std::expected<RecognitionResult, OcrError> CuneiformEngine::recognizeResult(
+    const QImage &image, const OcrOptions &options, std::stop_token stop)
+{
+    if (options.progress) options.progress(QStringLiteral("Reading text with Cuneiform"), 0, 0);
+    auto tsv = run(image, options, QStringLiteral("tsv"), {}, stop);
+    structuredOutput["format"] = "tesseract-tsv";
+    if (tsv) structuredOutput["tsv"] = QString::fromUtf8(*tsv);
+    if (!tsv) return std::unexpected(tsv.error());
+    OcrOptions resolved = options;
+    resolved.language = modelLanguage(options.language);
+    auto page = parseTsv(*tsv, image.size(), resolved);
     if (!page) return std::unexpected(page.error());
     auto result = recognitionFromPage(*page);
     result.provenance.model = QStringLiteral("cuneiform-") + resolved.language;
     result.provenance.task = "ocr";
     result.structuredOutput = structuredOutput;
     return result;
+}
+
+bool CuneiformEngine::readsTables()
+{
+    // "cuneiform -f" lists the formats; cells came with --table
+    static QHash<QString, bool> known;
+    static QMutex mutex;
+    const QString executable = QStandardPaths::findExecutable(QStringLiteral("cuneiform"));
+    if (executable.isEmpty()) return false;
+    QMutexLocker lock(&mutex);
+    auto found = known.constFind(executable);
+    if (found != known.cend()) return *found;
+    QProcess process;
+    process.start(executable, {QStringLiteral("-f")});
+    bool cells = false;
+    if (process.waitForFinished(5000)) {
+        static const QRegularExpression name(QStringLiteral("^\\s*cells\\s"), QRegularExpression::MultilineOption);
+        cells = name.match(QString::fromUtf8(process.readAllStandardOutput() + process.readAllStandardError())).hasMatch();
+    } else {
+        process.kill();
+        process.waitForFinished();
+    }
+    known.insert(executable, cells);
+    return cells;
+}
+
+std::expected<CuneiformEngine::TableReading, OcrError> CuneiformEngine::parseCells(const QByteArray &cells)
+{
+    const auto bad = [] { return std::unexpected(OcrError{QStringLiteral("Cuneiform returned invalid table cells.")}); };
+    const QList<QByteArray> lines = cells.split('\n');
+    if (lines.isEmpty() || !lines.first().startsWith("page\ttable\trow\tcol\trows\tcols\t"))
+        return std::unexpected(OcrError{QStringLiteral("Cuneiform returned no table cells: this Cuneiform may lack --table (cuneiform-ai has it).")});
+    struct Cell { int row, col, rows, cols; QString text; };
+    QVector<Cell> parsed;
+    int rows = 0, columns = 0;
+    for (qsizetype i = 1; i < lines.size(); ++i) {
+        if (lines[i].isEmpty()) continue;
+        const QList<QByteArray> f = lines[i].split('\t');
+        if (f.size() != 11) return bad();
+        if (f[0] != "1" || f[1] != "1") continue;	// one page, one table with --table
+        bool ok[4];
+        Cell c{f[2].toInt(&ok[0]), f[3].toInt(&ok[1]), f[4].toInt(&ok[2]), f[5].toInt(&ok[3]), {}};
+        if (!ok[0] || !ok[1] || !ok[2] || !ok[3] || c.row < 0 || c.col < 0 || c.rows < 1 || c.cols < 1 ||
+            c.row + c.rows > 4096 || c.col + c.cols > 999 || parsed.size() >= 100000) return bad();
+        // \\ \t \n: a cell of YAGF's tables holds neither tabs nor new lines
+        const QString raw = QString::fromUtf8(f[10]);
+        QString text;
+        for (qsizetype k = 0; k < raw.size(); ++k) {
+            if (raw[k] == QLatin1Char('\\') && k + 1 < raw.size()) {
+                const QChar e = raw[++k];
+                text += e == QLatin1Char('t') || e == QLatin1Char('n') ? QLatin1Char(' ') : e;
+            } else text += raw[k];
+        }
+        c.text = text.simplified();
+        rows = std::max(rows, c.row + c.rows);
+        columns = std::max(columns, c.col + c.cols);
+        parsed.append(std::move(c));
+    }
+    if (parsed.isEmpty()) return std::unexpected(OcrError{QStringLiteral("Cuneiform found no text in the table block.")});
+    // Rows no cell starts in (covered by cells above) are left out, and the
+    // spans over them shortened: every row of the text has a cell
+    QVector<int> keep(rows, 0);
+    for (const auto &c : parsed) keep[c.row] = 1;
+    QVector<int> index(rows + 1, 0);
+    for (int r = 0; r < rows; ++r) index[r + 1] = index[r] + keep[r];
+    std::stable_sort(parsed.begin(), parsed.end(), [](const Cell &a, const Cell &b) {
+        return a.row != b.row ? a.row < b.row : a.col < b.col;
+    });
+    TableReading table;
+    table.rows = index[rows];
+    table.columns = columns;
+    QStringList textRows;
+    for (qsizetype i = 0; i < parsed.size();) {
+        const int row = parsed[i].row;
+        QStringList texts;
+        QJsonArray layout;
+        for (; i < parsed.size() && parsed[i].row == row; ++i) {
+            const auto &c = parsed[i];
+            texts.append(c.text);
+            layout.append(QJsonObject{{"header", false},
+                {"rowspan", std::max(1, index[c.row + c.rows] - index[c.row])}, {"colspan", c.cols}});
+        }
+        QString line = texts.join(QLatin1Char('\t'));
+        if (line.isEmpty()) line = QStringLiteral(" ");	// a row of one empty cell stays a row
+        textRows.append(line);
+        table.layout.append(layout);
+    }
+    table.text = textRows.join(QLatin1Char('\n'));
+    return table;
+}
+
+std::expected<CuneiformEngine::TableReading, OcrError> CuneiformEngine::recognizeTable(
+    const QImage &image, const OcrOptions &options, std::stop_token stop)
+{
+    if (options.progress) options.progress(QStringLiteral("Reading a table with Cuneiform"), 0, 0);
+    auto cells = run(image, options, QStringLiteral("cells"), {QStringLiteral("--table")}, stop);
+    structuredOutput["format"] = "cuneiform-cells";
+    if (cells) structuredOutput["cells"] = QString::fromUtf8(*cells);
+    if (!cells) return std::unexpected(cells.error());
+    return parseCells(*cells);
 }
 
 } // namespace yagf::processing

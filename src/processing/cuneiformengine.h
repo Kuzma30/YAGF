@@ -2,6 +2,8 @@
 
 #include "iocrengine.h"
 
+#include <QJsonArray>
+
 namespace yagf::processing {
 
 // Cuneiform's languages, as `cuneiform -l` lists them: eng, ger, rus,
@@ -33,7 +35,19 @@ public:
     static bool knownLanguage(const QString &code);
     static std::expected<core::OcrPage, OcrError> parseTsv(
         const QByteArray &tsv, const QSize &imageSize, const OcrOptions &options);
+
+    // A table block: the image read as one table (cuneiform --table -f cells).
+    // The text has a line a row and the row's cells apart by tabs; the
+    // layout, a row of {header, rowspan, colspan} for each, as OcrRegion keeps.
+    struct TableReading { QString text; QJsonArray layout; int rows = 0, columns = 0; };
+    std::expected<TableReading, OcrError> recognizeTable(
+        const QImage &image, const OcrOptions &options, std::stop_token stop);
+    static std::expected<TableReading, OcrError> parseCells(const QByteArray &cells);
+    // This cuneiform writes table cells (cuneiform-ai 1.2 and later).
+    static bool readsTables();
 private:
+    std::expected<QByteArray, OcrError> run(const QImage &image, const OcrOptions &options,
+        const QString &format, const QStringList &extra, std::stop_token stop);
     QJsonObject runDetails, structuredOutput;
 };
 

@@ -83,7 +83,7 @@ struct ImageRegion {
     QRect bounds;
     QString language; // Empty inherits the page recognition language.
     bool notText = false;
-    QString content; // Empty inherits the page engine. Otherwise text, math, mixed or picture.
+    QString content; // Empty inherits the page engine. Otherwise text, math, mixed, picture or table.
     bool autoDetected = false;
     QString detectedLabel; // Original layout-model category, retained for inspection.
     double detectionScore = -1;

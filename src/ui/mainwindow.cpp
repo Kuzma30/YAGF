@@ -223,6 +223,7 @@ QString contentLabel(const QString &content)
     if (content == "text") return QObject::tr("Text");
     if (content == "math") return QObject::tr("Math");
     if (content == "mixed") return QObject::tr("Text + math");
+    if (content == "table") return QObject::tr("Table");
     return QObject::tr("Use page engine");
 }
 
@@ -3330,7 +3331,7 @@ void MainWindow::refreshImageRegionSelection(bool updateWords)
         const bool notText = page->imageRegions[i].notText;
         const auto &kind = page->imageRegions[i].content;
         QColor color = kind == "picture" ? QColor(174, 109, 46) : notText ? QColor(110, 110, 110) : kind == "math" ? QColor(49, 93, 172) :
-            kind == "mixed" ? QColor(127, 72, 153) : QColor(25, 135, 55);
+            kind == "mixed" ? QColor(127, 72, 153) : kind == "table" ? QColor(0, 128, 128) : QColor(25, 135, 55);
         if (active) color = QColor(210, 65, 25);
         imageRegionBoxes[i]->setPen(QPen(color, active ? 3 : 2, notText ? Qt::DashLine : Qt::SolidLine));
         color.setAlpha(active ? 45 : 30);
@@ -3722,7 +3723,7 @@ void MainWindow::showBlockContextMenu(int index, const QPoint &globalPosition)
             setBlockLanguage(index, code, false);
     });
     auto *contents = menu.addMenu(tr("Block content"));
-    for (const auto &kind : QStringList{"", "text", "math", "mixed", "picture"}) {
+    for (const auto &kind : QStringList{"", "text", "math", "mixed", "table", "picture"}) {
         auto *action = contents->addAction(contentLabel(kind));
         action->setCheckable(true);
         action->setChecked(region.content == kind && (kind == "picture" || !region.notText));

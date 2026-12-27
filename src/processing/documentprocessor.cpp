@@ -15,6 +15,7 @@
 #include "remoteocrengine.h"
 #include "ocrreadings.h"
 #include "recognitionrecorder.h"
+#include "cuneiformengine.h"
 
 #include <QFile>
 #include <QJsonDocument>
@@ -35,6 +36,54 @@
 #include <cmath>
 
 namespace yagf::processing {
+
+namespace {
+
+bool isTableBlock(const core::ImageRegion &block) { return !block.notText && block.content == QStringLiteral("table"); }
+
+// Table blocks, read by Cuneiform as tables: the words the page's reading
+// found in them give way to one table item a block, which becomes a table
+// region (after the hierarchy is rebuilt: 'layouts' has its block number).
+// A table that cannot be read leaves a warning and the block empty.
+void readTableBlocks(core::OcrPage &page, const QImage &input, const QVector<core::ImageRegion> &tables,
+    QPoint offset, const OcrOptions &options, std::stop_token token, QStringList &warnings,
+    QHash<int, QJsonArray> &layouts)
+{
+    int block = 0;
+    for (const auto &word : page.words) block = std::max(block, word.block);
+    for (auto table : tables) {
+        table.bounds.translate(-offset);
+        const QRect area = table.bounds.intersected(input.rect());
+        if (area.isEmpty()) continue;
+        const QRegion shape = table.shape().intersected(input.rect());
+        page.words.removeIf([&](const auto &word) { return shape.contains(word.bounds.center()); });
+        table.bounds = area;
+        auto settings = options;
+        if (!table.language.isEmpty()) settings.language = table.language;
+        settings.singleTextLine = false;
+        CuneiformEngine reader;
+        auto reading = reader.recognizeTable(table.crop(input), settings, token);
+        if (token.stop_requested()) return;
+        if (!reading) {
+            warnings.append(QStringLiteral("A table block could not be read: %1").arg(reading.error().message));
+            continue;
+        }
+        core::OcrWord word;
+        word.page = page.number;
+        word.block = ++block;
+        word.paragraph = 1;
+        word.line = 1;
+        word.bounds = area;
+        word.text = word.originalText = reading->text;
+        word.layoutBlock = true;
+        // in reading order: before the first word that starts lower down
+        const auto at = std::ranges::find_if(page.words, [&](const auto &w) { return w.bounds.top() > area.top(); });
+        page.words.insert(at - page.words.begin(), std::move(word));
+        layouts.insert(block, reading->layout);
+    }
+}
+
+} // namespace
 
 DocumentProcessor::DocumentProcessor(QObject *parent, const core::OcrDocument *sourceBook)
     : QObject(parent), book(sourceBook), engine(std::make_unique<TesseractEngine>())
@@ -558,6 +607,17 @@ void DocumentProcessor::startOcrImage(const QString &path, const QImage &image,
             preprocessing = layout->page.preprocessing;
             sourceSize = raw.size();
         }
+        // Table blocks go to Cuneiform's table reader; the page's reading
+        // passes over them as over pictures
+        QVector<core::ImageRegion> tableBlocks;
+        if (!splitOnly && std::ranges::any_of(blocks, isTableBlock)) {
+            if (!CuneiformEngine::readsTables())
+                result.warnings.append(QStringLiteral("Table blocks need Cuneiform with table cells (cuneiform-ai 1.2 or later, cuneiform -f cells): they were read as text."));
+            else {
+                for (auto &block : blocks) if (isTableBlock(block)) { tableBlocks.append(block); block.notText = true; }
+                for (auto &block : selected) if (isTableBlock(block)) block.notText = true;
+            }
+        }
         options.history=std::make_shared<RecognitionRecorder>(recognitionSourceHash(sourcePath,token),core::preprocessingEvidence(preprocessing,dpi));
         auditInput=input;
         auditPage.id=QStringLiteral("page-%1").arg(options.pageNumber);auditPage.number=options.pageNumber;
@@ -678,6 +738,20 @@ void DocumentProcessor::startOcrImage(const QString &path, const QImage &image,
                     return block.notText && block.shape().contains(word.bounds.center());
                 });
             });
+            QHash<int, QJsonArray> tableLayouts;
+            if (!tableBlocks.isEmpty()) {
+                for (auto &block : page.imageRegions)
+                    if (std::ranges::any_of(tableBlocks, [&](const auto &table) { return table.id == block.id; })) {
+                        block.notText = false;
+                        block.content = QStringLiteral("table");
+                    }
+                if (options.progress) options.progress(QStringLiteral("Reading tables"), 0, 0);
+                readTableBlocks(page, input, tableBlocks, result.offset, options, token, result.warnings, tableLayouts);
+                if (token.stop_requested()) {
+                    result.outcome = std::unexpected(OcrError{{}, true});
+                    return result;
+                }
+            }
             if (!smart) page.engineId = engine->id();
             page.renderDpi = dpi;
             if (deskewLayout) {
@@ -695,6 +769,18 @@ void DocumentProcessor::startOcrImage(const QString &path, const QImage &image,
                 return result;
             }
             page.rebuildHierarchy();
+            if (!tableLayouts.isEmpty()) {
+                QHash<QString, int> blockOf;
+                for (const auto &word : page.words) blockOf.insert(word.id, word.block);
+                for (auto &tableRegion : page.regions) {
+                    if (tableRegion.paragraphs.isEmpty() || tableRegion.paragraphs.first().lines.isEmpty() ||
+                        tableRegion.paragraphs.first().lines.first().wordIds.isEmpty()) continue;
+                    const int block = blockOf.value(tableRegion.paragraphs.first().lines.first().wordIds.first(), -1);
+                    if (!tableLayouts.contains(block)) continue;
+                    tableRegion.type = QStringLiteral("table");
+                    tableRegion.tableLayout = tableLayouts.value(block);
+                }
+            }
             if (options.preserveFormatting) {
                 if (options.progress) options.progress(QStringLiteral("Matching text fonts"),0,0);
                 estimateTextFormatting(page, input, token);
@@ -719,7 +805,7 @@ void DocumentProcessor::startOcrImage(const QString &path, const QImage &image,
             if (!rawOutput && !smart && engine->id() == "tesseract" && (formulaEngine || proseEngine)) {
                 QVector<QRect> localAreas = formulaRegions;
                 for (auto &area : localAreas) area.translate(-result.offset);
-                result.warnings = collectSpecialistReadings(page, input, localAreas,
+                result.warnings += collectSpecialistReadings(page, input, localAreas,
                     formulaEngine.get(), proseEngine.get(), token,options);
                 if (token.stop_requested()) result.outcome = std::unexpected(OcrError{{}, true});
             }
