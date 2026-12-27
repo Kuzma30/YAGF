@@ -84,6 +84,30 @@ void realCuneiform(const QByteArray &directory)
     for (const auto &word : page->words)
         assert(image.rect().contains(word.bounds) && word.bounds.height() > 20);
 
+    // -l auto, when this cuneiform finds the language: a Russian text
+    if (CuneiformEngine::findsLanguage()) {
+        QImage russian(1600, 700, QImage::Format_RGB32);
+        russian.fill(Qt::white);
+        russian.setDotsPerMeterX(11811);
+        russian.setDotsPerMeterY(11811);
+        {
+            QPainter painter(&russian);
+            QFont serif(QStringLiteral("DejaVu Serif"));
+            serif.setPixelSize(44);
+            painter.setFont(serif);
+            painter.setPen(Qt::black);
+            painter.drawText(QRect(40, 30, 1520, 640), Qt::AlignLeft | Qt::TextWordWrap,
+                QStringLiteral("Здание предназначается для картинной галереи, библиотеки и театра, "
+                               "о чём свидетельствуют сметы и щиты по строительству, а также "
+                               "своеобразная внутренняя планировка помещений. После смерти "
+                               "владельца усадьба перешла к его сыну, который продал её казне."));
+        }
+        auto found = engine.recognize(russian, options(QStringLiteral("auto")), stop.get_token());
+        if (!found) qFatal("cuneiform -l auto: %s", qPrintable(found.error().message));
+        qInfo("cuneiform -l auto found: %s", qPrintable(found->language));
+        assert(found->language == QStringLiteral("rus") && found->words.size() > 20);
+    }
+
     // A ruled table of three rows and three columns, read as a table block
     assert(CuneiformEngine::readsTables());
     QImage grid(1500, 600, QImage::Format_RGB32);
@@ -233,6 +257,31 @@ int main(int argc, char **argv)
     stop.request_stop();
     auto cancelled = engine.recognize(image, options(QStringLiteral("rus")), stop.get_token());
     assert(!cancelled && cancelled.error().cancelled);
+    // A cuneiform that finds the language: -l lists auto, and with -l auto
+    // it says what it found
+    assert(!CuneiformEngine::findsLanguage());
+    QTemporaryDir finder;
+    assert(finder.isValid());
+    writeExecutable(finder.filePath(QStringLiteral("cuneiform")),
+        "#!/bin/sh\n"
+        "if [ \"$1\" = -l ] && [ $# = 1 ]; then printf 'Supported languages: eng ger rus ukr ruseng.\\n  auto   found by reading\\n'; exit 1; fi\n"
+        "[ \"$1\" = -l ] && [ \"$2\" = auto ] && [ \"$3\" = -f ] && [ \"$4\" = tsv ] && [ \"$5\" = -o ] || exit 2\n"
+        "echo 'Cuneiform for Linux 1.2.0'; echo 'Language rus (Russian, found by reading; -l gives it).'\n"
+        "cp \"$TEST_TSV_FILE\" \"$6\"\n");
+    const auto plainPath = qgetenv("PATH");
+    qputenv("PATH", QFile::encodeName(finder.path()) + ':' + plainPath);
+    assert(CuneiformEngine::findsLanguage());
+    assert(CuneiformEngine::modelLanguage(QStringLiteral("auto")) == QStringLiteral("auto"));
+    assert(CuneiformEngine::modelLanguage({}) == QStringLiteral("eng"));
+    assert(cuneiformLanguageName(QStringLiteral("auto")) == QStringLiteral("Automatic"));
+    {
+        std::stop_source again;
+        auto found = engine.recognize(image, options(QStringLiteral("auto")), again.get_token());
+        assert(found && found->words.size() == 2 && found->language == QStringLiteral("rus"));
+        assert(engine.lastStructuredOutput()[QStringLiteral("language")].toString() == QStringLiteral("rus"));
+        assert(engine.lastStructuredOutput()[QStringLiteral("language_found")].toBool());
+    }
+    qputenv("PATH", plainPath);
     // without cuneiform
     qputenv("PATH", "/nonexistent");
     std::stop_source fresh;

@@ -466,6 +466,8 @@ void OcrServicesDialog::fillTextLanguages(const OcrService &service)
                               : tr("%1 (%2)").arg(language.name, language.code), language.code});
     } else if (service.provider == "cuneiform") {
         current = CuneiformEngine::modelLanguage(service.language);
+        if (CuneiformEngine::findsLanguage())
+            items.append({tr("Automatic: found by reading"), QStringLiteral("auto")});
         for (const auto &code : cuneiformLanguages)
             items.append({tr("%1 (%2)").arg(cuneiformLanguageName(code), code), code});
         if (std::ranges::none_of(items,[&](const auto &item){return item.second==current;}))
@@ -546,7 +548,7 @@ void OcrServicesDialog::refresh() {
     textPanel->setService(textService); formulaPanel->setService(formulaService());
     fillTextLanguages(textService);
     textLanguage->setToolTip(textService.provider=="tesseract" ? tr("Installed Tesseract languages; type several joined by +, such as rus+eng.")
-        : textService.provider=="cuneiform" ? tr("The languages this Cuneiform reads.")
+        : textService.provider=="cuneiform" ? tr("The languages this Cuneiform reads. Automatic reads the page in its languages and keeps the one that reads best.")
         : textService.provider=="paddleocr" ? tr("Language used by the selected text model.") : tr("Language reported by this model."));
     summary->setText(enabled>3 ? tr("Select at most three companion text engines before saving.") : tr("Comparison engines selected: %1 of 3").arg(enabled));
     textPanel->addLanguage->setEnabled(!busy);

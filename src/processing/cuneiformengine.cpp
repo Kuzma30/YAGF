@@ -88,7 +88,7 @@ std::expected<QStringList,QString> installedCuneiformLanguages()
 QString cuneiformLanguageName(const QString &code)
 {
     static const QHash<QString, QString> names{
-        {"eng", "English"}, {"ger", "German"}, {"fra", "French"}, {"rus", "Russian"},
+        {"auto", "Automatic"}, {"eng", "English"}, {"ger", "German"}, {"fra", "French"}, {"rus", "Russian"},
         {"swe", "Swedish"}, {"spa", "Spanish"}, {"ita", "Italian"}, {"ruseng", "Russian and English"},
         {"ukr", "Ukrainian"}, {"srp", "Serbian"}, {"hrv", "Croatian"}, {"pol", "Polish"},
         {"dan", "Danish"}, {"por", "Portuguese"}, {"dut", "Dutch"}, {"cze", "Czech"},
@@ -109,6 +109,7 @@ bool CuneiformEngine::knownLanguage(const QString &code)
 QString CuneiformEngine::modelLanguage(const QString &language)
 {
     const auto selected = language.trimmed();
+    if (selected == QStringLiteral("auto") && findsLanguage()) return selected;
     if (selected.isEmpty() || selected == QStringLiteral("auto")) return QStringLiteral("eng");
     QStringList codes;
     for (const auto &part : selected.split(QLatin1Char('+'), Qt::SkipEmptyParts))
@@ -132,6 +133,29 @@ std::expected<core::OcrPage, OcrError> CuneiformEngine::parseTsv(
     }
     page->engineId = QStringLiteral("cuneiform");
     return page;
+}
+
+bool CuneiformEngine::findsLanguage()
+{
+    static QHash<QString, bool> known;
+    static QMutex mutex;
+    const QString executable = QStandardPaths::findExecutable(QStringLiteral("cuneiform"));
+    if (executable.isEmpty()) return false;
+    QMutexLocker lock(&mutex);
+    auto found = known.constFind(executable);
+    if (found != known.cend()) return *found;
+    QProcess process;
+    process.start(executable, {QStringLiteral("-l")});
+    bool finds = false;
+    if (process.waitForFinished(5000)) {
+        static const QRegularExpression line(QStringLiteral("^\\s*auto\\s"), QRegularExpression::MultilineOption);
+        finds = line.match(QString::fromUtf8(process.readAllStandardOutput() + process.readAllStandardError())).hasMatch();
+    } else {
+        process.kill();
+        process.waitForFinished();
+    }
+    known.insert(executable, finds);
+    return finds;
 }
 
 std::expected<QByteArray, OcrError> CuneiformEngine::run(const QImage &image, const OcrOptions &options,
@@ -191,11 +215,19 @@ std::expected<QByteArray, OcrError> CuneiformEngine::run(const QImage &image, co
         process.waitForFinished(100);
     }
     const QString diagnostics = QString::fromUtf8(process.readAllStandardError()).trimmed();
+    // -l auto: "Language rus (Russian, found by reading; -l gives it)."
+    QString used = language;
+    if (language == QStringLiteral("auto")) {
+        static const QRegularExpression found(QStringLiteral("^Language ([a-z]{3,8}) \\("), QRegularExpression::MultilineOption);
+        const auto match = found.match(QString::fromUtf8(process.readAllStandardOutput()));
+        if (match.hasMatch() && knownLanguage(match.captured(1))) used = match.captured(1);
+        structuredOutput["language_found"] = used != language;
+    }
     runDetails["elapsed_ms"] = static_cast<qint64>(timer.elapsed());
     QFile file(outputPath);
     const QByteArray output = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
     structuredOutput["engine"] = "cuneiform";
-    structuredOutput["language"] = language;
+    structuredOutput["language"] = used;
     structuredOutput["stderr"] = diagnostics;
     structuredOutput["exit_code"] = process.exitCode();
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
@@ -212,7 +244,9 @@ std::expected<RecognitionResult, OcrError> CuneiformEngine::recognizeResult(
     if (tsv) structuredOutput["tsv"] = QString::fromUtf8(*tsv);
     if (!tsv) return std::unexpected(tsv.error());
     OcrOptions resolved = options;
-    resolved.language = modelLanguage(options.language);
+    // the page keeps the language read, or the one -l auto found
+    resolved.language = structuredOutput["language"].toString();
+    if (resolved.language.isEmpty()) resolved.language = modelLanguage(options.language);
     auto page = parseTsv(*tsv, image.size(), resolved);
     if (!page) return std::unexpected(page.error());
     auto result = recognitionFromPage(*page);

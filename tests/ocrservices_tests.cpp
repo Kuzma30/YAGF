@@ -476,6 +476,22 @@ private slots:
         // a remote model reports its language
         text->setCurrentIndex(text->findData(text1.key()));QVERIFY(!language->isEnabled());
     }
+    void cuneiformOffersAutomatic() {
+        // a cuneiform that finds the language by reading lists auto
+        QTemporaryDir bin;QVERIFY(bin.isValid());
+        {QFile fake(bin.filePath("cuneiform"));QVERIFY(fake.open(QIODevice::WriteOnly));
+         fake.write("#!/bin/sh\nprintf 'Supported languages: eng rus.\\n  auto   found by reading\\n'\nexit 1\n");fake.close();
+         fake.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner);}
+        const auto oldPath=qgetenv("PATH");const auto restorePath=qScopeGuard([&]{qputenv("PATH",oldPath);});
+        qputenv("PATH",bin.path().toLocal8Bit()+':'+oldPath);
+        processing::OcrService primary;primary.provider="cuneiform";primary.label=processing::ocrProviderLabel("cuneiform");primary.language="auto";
+        ui::OcrServicesDialog dialog({},primary);
+        auto *language=dialog.findChild<QComboBox *>("textOcrLanguage");
+        QCOMPARE(language->count(),3);QCOMPARE(language->itemData(0).toString(),"auto");
+        QCOMPARE(language->currentData().toString(),"auto");
+        language->setCurrentIndex(language->findData("rus"));QCOMPARE(dialog.primaryService()->language,"rus");
+        language->setCurrentIndex(0);QCOMPARE(dialog.primaryService()->language,"auto");
+    }
     void addOcrLanguage() {
         QTemporaryDir fixture;
         QVERIFY(fixture.isValid());

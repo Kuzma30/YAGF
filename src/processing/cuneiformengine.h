@@ -28,8 +28,12 @@ public:
     QJsonObject lastRunDetails() const override { return runDetails; }
 
     // The Cuneiform language for a YAGF/Tesseract language setting such as
-    // "deu", "uk", "rus+eng" or "auto"; English if none matches.
+    // "deu", "uk", "rus+eng" or "auto"; English if none matches. "auto"
+    // stays auto for a cuneiform that finds the language by reading.
     static QString modelLanguage(const QString &language);
+    // This cuneiform finds the language by reading (-l auto, cuneiform-ai
+    // 1.2 and later): cuneiform -l lists "auto".
+    static bool findsLanguage();
     // Cuneiform's language list knows a code, or (for an unlisted build) it
     // is one of those Cuneiform 1.1 had.
     static bool knownLanguage(const QString &code);

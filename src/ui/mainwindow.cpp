@@ -1005,6 +1005,15 @@ MainWindow::MainWindow()
     connect(doneLanguages, &QPushButton::clicked, languageMenu, &QMenu::close);
     connect(languageEdit, &QLineEdit::returnPressed, languageMenu, &QMenu::close);
     connect(ocrLanguageList, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
+        if (processor.engineId() == "cuneiform") {
+            const QString code = item->data(Qt::UserRole).toString();
+            if (item->checkState() == Qt::Checked) languageEdit->setText(code);
+            else if (processing::CuneiformEngine::modelLanguage(languageEdit->text()) == code) {
+                const QSignalBlocker blocker(ocrLanguageList);
+                item->setCheckState(Qt::Checked);	// one stays chosen
+            }
+            return;
+        }
         QStringList selected = languageEdit->text().split('+', Qt::SkipEmptyParts);
         const QString code = item->data(Qt::UserRole).toString();
         if (item->checkState() == Qt::Checked) { if (!selected.contains(code)) selected.append(code); }
@@ -1016,7 +1025,8 @@ MainWindow::MainWindow()
         languagePickerButton->setText(tr("Languages: %1").arg(codes));
         languagePickerButton->setToolTip(tr("OCR languages: %1. Select languages or enter a combination.").arg(codes));
         const QSignalBlocker blocker(ocrLanguageList);
-        const auto selected = codes.split('+', Qt::SkipEmptyParts);
+        const auto selected = processor.engineId() == "cuneiform"
+            ? QStringList{processing::CuneiformEngine::modelLanguage(codes)} : codes.split('+', Qt::SkipEmptyParts);
         for (int i = 0; i < ocrLanguageList->count(); ++i)
             ocrLanguageList->item(i)->setCheckState(selected.contains(ocrLanguageList->item(i)->data(Qt::UserRole).toString()) ? Qt::Checked : Qt::Unchecked);
     };
@@ -2486,7 +2496,9 @@ void MainWindow::showPage(int number)
     originalPath = document.sourceForPage(number).path;
     updatePageControls();
     if (const OcrPage *page = document.page(number);
-        page && !mathMode->isChecked() && (page->engineId == processor.engineId() || page->engineId == "local-mixed") && !page->language.isEmpty())
+        page && !mathMode->isChecked() && (page->engineId == processor.engineId() || page->engineId == "local-mixed") && !page->language.isEmpty() &&
+        // the language Cuneiform found for a page leaves "auto" for the next
+        !(page->engineId == "cuneiform" && languageEdit->text() == QStringLiteral("auto")))
         languageEdit->setText(page->engineId == "tesseract"
             ? processing::TesseractEngine::modelLanguage(page->language) : page->language);
     wordList->clear();
@@ -2860,7 +2872,7 @@ void MainWindow::configureOcrServices()
         const bool cuneiform=selected->provider=="cuneiform";
         if (cuneiform) languageEdit->setText(processing::CuneiformEngine::modelLanguage(selected->language.isEmpty() ? current.language : selected->language));
         languageEdit->setReadOnly(!local && !cuneiform && selected->provider!="paddleocr");
-        languageEdit->setToolTip(local ? tr("Tesseract languages, for example rus+eng.") : cuneiform ? tr("A Cuneiform language, for example ukr, or ruseng for Russian and English.") : tr("Language reported by the selected OCR service."));
+        languageEdit->setToolTip(local ? tr("Tesseract languages, for example rus+eng.") : cuneiform ? tr("A Cuneiform language, for example ukr, ruseng for Russian and English, or auto to find it by reading.") : tr("Language reported by the selected OCR service."));
         languagePickerAction->setEnabled(local);
     }
     auto primary=dialog.primaryService().value_or(current);
@@ -3019,9 +3031,26 @@ void MainWindow::refreshOcrLanguageList()
     const QSignalBlocker blocker(ocrLanguageList);
     ocrLanguageList->clear();
     const bool local = processor.engineId() == "tesseract";
-    ocrLanguageList->setVisible(local);
+    const bool cuneiform = processor.engineId() == "cuneiform";
+    ocrLanguageList->setVisible(local || cuneiform);
     ocrLanguageStatus->setText(local ? tr("Check languages to recognize together. The first code is primary.")
+        : cuneiform ? tr("Cuneiform reads one language a page. Automatic finds it by reading.")
         : languageEdit->toolTip());
+    if (cuneiform) {
+        // one language: checking one unchecks the rest
+        QStringList codes;
+        if (processing::CuneiformEngine::findsLanguage()) codes.append(QStringLiteral("auto"));
+        if (const auto installed = processing::installedCuneiformLanguages()) codes.append(*installed);
+        const auto chosen = processing::CuneiformEngine::modelLanguage(languageEdit->text());
+        for (const auto &code : codes) {
+            auto *item = new QListWidgetItem(code == QStringLiteral("auto") ? tr("Automatic: found by reading")
+                : tr("%1 (%2)").arg(processing::cuneiformLanguageName(code), code), ocrLanguageList);
+            item->setData(Qt::UserRole, code);
+            item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+            item->setCheckState(code == chosen ? Qt::Checked : Qt::Unchecked);
+        }
+        return;
+    }
     if (!local) return;
     const auto installed = processing::installedTesseractLanguages();
     if (!installed) {
