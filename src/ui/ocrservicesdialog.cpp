@@ -31,8 +31,6 @@
 namespace yagf::ui {
 using namespace processing;
 namespace {
-constexpr int LocalLanguageRole = Qt::UserRole + 1;
-const QString addLanguageKey = QStringLiteral("add-local-language");
 const QString removeLanguageKey = QStringLiteral("remove-local-language");
 
 QString modelLabel(const OcrService &s) {
@@ -71,7 +69,7 @@ class RecognitionModelPanel final : public QFrame {
     QLabel *state, *location, *details, *hint;
 public:
     QComboBox *selector;
-    QLineEdit *language = nullptr;
+    QComboBox *language = nullptr;
     QPushButton *addLanguage = nullptr;
 
     explicit RecognitionModelPanel(bool formula, QWidget *parent) : QFrame(parent) {
@@ -121,9 +119,11 @@ public:
             output->setObjectName("formulaOutput");
             panel->addWidget(output,0,Qt::AlignLeft);
         } else {
-            language = new QLineEdit(this);
+            language = new QComboBox(this);
             language->setObjectName("textOcrLanguage");
-            language->setMaxLength(64);
+            language->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            language->setMinimumContentsLength(12);
+            language->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
             language->setPlaceholderText(tr("Follow document language"));
             auto *label = new QLabel(tr("Language"),this);
             label->setBuddy(language);
@@ -164,9 +164,9 @@ public:
     void setService(const OcrService &s) {
         if (addLanguage) {
             addLanguage->setVisible(s.provider == "tesseract");
-            hint->setText(s.provider == "tesseract" ? tr("Add an installed language or find a new language pack. The first language is primary.")
+            hint->setText(s.provider == "tesseract" ? tr("Choose an installed language, or type several joined by +, such as rus+eng. The first language is primary.")
                           : s.provider == "paddleocr" ? tr("Enter a language supported by this PaddleOCR service.")
-                          : s.provider == "cuneiform" ? tr("Cuneiform reads one language a page; rus+eng is read as Russian and English together.")
+                          : s.provider == "cuneiform" ? tr("Cuneiform reads one language a page; Russian and English is one language for it.")
                                                      : tr("This model reports its languages. Additional languages depend on the service."));
         }
         const QString availability = s.ready ? "ready" : s.error.isEmpty() ? "unknown" : "offline";
@@ -267,43 +267,39 @@ OcrServicesDialog::OcrServicesDialog(QVector<OcrService> services,OcrService act
     serviceLayout->addWidget(table,1);
     connect(textEngine,&QComboBox::currentIndexChanged,this,[this](int index) {
         if (filling || index<0) return;
-        const auto key = textEngine->itemData(index).toString();
-        if (key == addLanguageKey || key == removeLanguageKey) return;
-        const auto code = textEngine->itemData(index, LocalLanguageRole);
-        selectTextModel(key, code.isValid() ? std::optional{code.toString()} : std::nullopt);
+        selectTextModel(textEngine->itemData(index).toString());
     });
-    connect(textEngine, &QComboBox::activated, this, [this](int index) {
-        const auto action = textEngine->itemData(index).toString();
-        if (action != addLanguageKey && action != removeLanguageKey) return;
-        populateTextModels(); // Actions themselves never become the selected model.
-        if (action == removeLanguageKey) {
-            QStringList names, codes;
-            for (const auto &language : localLanguages) {
-                if (hiddenLanguages.contains(language.code)) continue;
-                names.append(tr("%1 (%2)").arg(language.name, language.code));
-                codes.append(language.code);
-            }
-            bool ok = false;
-            const auto choice = QInputDialog::getItem(this, tr("Remove Tesseract language from list"),
-                tr("Choose a language to hide. Its OCR pack stays installed."), names, 0, false, &ok);
-            if (ok && names.contains(choice)) {
-                hiddenLanguages.append(codes.at(names.indexOf(choice)));
-                populateTextModels();
-            }
-            return;
-        }
-        if (const auto code = chooseAdditionalOcrLanguage(this, {})) {
-            hiddenLanguages.removeAll(*code);
-            selectTextModel("local-tesseract", *code);
-            refreshLocalLanguages();
-        }
+    // A chosen language, or one typed: Tesseract takes rus+eng
+    connect(textLanguage,&QComboBox::currentIndexChanged,this,[this](int index) {
+        if (filling || index<0 || textLanguage->itemData(index).toString()==removeLanguageKey) return;
+        selectTextModel(textEngine->currentData().toString(), textLanguageCode());
     });
-    connect(textLanguage, &QLineEdit::textEdited, this, [this](const QString &value) {
-        selectTextModel(textEngine->currentData().toString(), value.trimmed());
+    connect(textLanguage,&QComboBox::editTextChanged,this,[this] {
+        if (filling || !textLanguage->lineEdit() || !textLanguage->lineEdit()->isModified()) return;
+        selectTextModel(textEngine->currentData().toString(), textLanguageCode());
+    });
+    connect(textLanguage,&QComboBox::activated,this,[this](int index) {
+        if (textLanguage->itemData(index).toString()!=removeLanguageKey) return;
+        languageListKey.clear(); // the action never becomes the language
+        refresh();
+        QStringList names, codes;
+        for (const auto &language : localLanguages) {
+            if (hiddenLanguages.contains(language.code)) continue;
+            names.append(tr("%1 (%2)").arg(language.name, language.code));
+            codes.append(language.code);
+        }
+        bool ok = false;
+        const auto choice = QInputDialog::getItem(this, tr("Remove Tesseract language from list"),
+            tr("Choose a language to hide. Its OCR pack stays installed."), names, 0, false, &ok);
+        if (ok && names.contains(choice)) {
+            hiddenLanguages.append(codes.at(names.indexOf(choice)));
+            languageListKey.clear();
+            refresh();
+        }
     });
     connect(textPanel->addLanguage, &QPushButton::clicked, this, [this] {
-        if (const auto codes = chooseAdditionalOcrLanguage(this, textLanguage->text())) {
-            const auto previousCodes = textLanguage->text().split('+', Qt::SkipEmptyParts);
+        if (const auto codes = chooseAdditionalOcrLanguage(this, textLanguageCode())) {
+            const auto previousCodes = textLanguageCode().split('+', Qt::SkipEmptyParts);
             for (const auto &code : codes->split('+', Qt::SkipEmptyParts))
                 if (!previousCodes.contains(code)) hiddenLanguages.removeAll(code);
             selectTextModel("local-tesseract", *codes);
@@ -450,33 +446,78 @@ void OcrServicesDialog::populateTextModels()
         const auto row = textEngine->count() - 1;
         textEngine->setItemData(row, modelDetails(service), Qt::ToolTipRole);
         if (key == activeKey) selected = row;
-        if (service.provider == "cuneiform") {
-            // Cuneiform's languages are fixed: one entry for each
-            for (const auto &code : cuneiformLanguages) {
-                textEngine->addItem(tr("Cuneiform %1 (local)").arg(cuneiformLanguageName(code)), key);
-                const auto index = textEngine->count() - 1;
-                textEngine->setItemData(index, code, LocalLanguageRole);
-                textEngine->setItemData(index, tr("Local Cuneiform language: %1").arg(code), Qt::ToolTipRole);
-                if (key == activeKey && CuneiformEngine::modelLanguage(service.language) == code) selected = index;
-            }
-            continue;
-        }
-        if (service.provider != "tesseract") continue;
-        const int firstLanguageRow = textEngine->count();
-        for (const auto &language : localLanguages) {
-            if (hiddenLanguages.contains(language.code)) continue;
-            textEngine->addItem(tr("Tesseract %1 (local)").arg(language.name), key);
-            const auto index = textEngine->count() - 1;
-            textEngine->setItemData(index, language.code, LocalLanguageRole);
-            textEngine->setItemData(index, tr("Local Tesseract language: %1").arg(language.code), Qt::ToolTipRole);
-            if (key == activeKey && service.language == language.code) selected = index;
-        }
-        const bool hasVisibleLanguages = textEngine->count() > firstLanguageRow;
-        textEngine->addItem(tr("Add Tesseract language…"), addLanguageKey);
-        if (hasVisibleLanguages)
-            textEngine->addItem(tr("Remove Tesseract language from list…"), removeLanguageKey);
     }
     textEngine->setCurrentIndex(selected);
+}
+
+// The language list follows the text model: Tesseract's installed packs
+// (or a typed combination), Cuneiform's fixed languages, a PaddleOCR
+// language typed in, the language another service reports.
+void OcrServicesDialog::fillTextLanguages(const OcrService &service)
+{
+    QList<std::pair<QString,QString>> items;	// shown text, code
+    bool editable = false, enabled = true;
+    QString current = service.language;
+    if (service.provider == "tesseract") {
+        editable = true;
+        for (const auto &language : localLanguages)
+            if (!hiddenLanguages.contains(language.code))
+                items.append({language.name == language.code ? language.code
+                              : tr("%1 (%2)").arg(language.name, language.code), language.code});
+    } else if (service.provider == "cuneiform") {
+        current = CuneiformEngine::modelLanguage(service.language);
+        for (const auto &code : cuneiformLanguages)
+            items.append({tr("%1 (%2)").arg(cuneiformLanguageName(code), code), code});
+        if (std::ranges::none_of(items,[&](const auto &item){return item.second==current;}))
+            items.append({tr("%1 (%2)").arg(cuneiformLanguageName(current), current), current});
+    } else if (service.provider == "paddleocr") {
+        editable = true;
+    } else {
+        enabled = false;
+        if (!current.isEmpty()) items.append({current, current});
+    }
+    QStringList shape{service.key(), editable ? "e" : "", enabled ? "on" : ""};
+    for (const auto &[text, code] : items) shape << code;
+    const QString key = shape.join('\n');
+    textLanguage->setEnabled(enabled && !busy);
+    if (key == languageListKey && textLanguageCode() == current) return;
+    const bool was = filling;
+    filling = true;
+    const QSignalBlocker block(textLanguage);
+    if (key != languageListKey) {
+        textLanguage->clear();
+        textLanguage->setEditable(editable);
+        if (editable) {
+            textLanguage->setInsertPolicy(QComboBox::NoInsert);
+            textLanguage->lineEdit()->setMaxLength(64);
+            textLanguage->lineEdit()->setPlaceholderText(tr("Follow document language"));
+        }
+        for (const auto &[text, code] : items) textLanguage->addItem(text, code);
+        if (service.provider == "tesseract" && !items.isEmpty()) {
+            textLanguage->insertSeparator(textLanguage->count());
+            textLanguage->addItem(tr("Remove Tesseract language from list…"), removeLanguageKey);
+        }
+        languageListKey = key;
+    }
+    const int found = current.isEmpty() ? -1 : textLanguage->findData(current);
+    textLanguage->setCurrentIndex(found);
+    if (editable && found < 0) textLanguage->setEditText(current);
+    filling = was;
+}
+
+// The code of the chosen language, or of what was typed: a whole item's
+// text ("French (fra)") means its code
+QString OcrServicesDialog::textLanguageCode() const
+{
+    const QString text = textLanguage->currentText().trimmed();
+    if (const int index = textLanguage->findText(text); index >= 0 && !text.isEmpty()) {
+        const auto code = textLanguage->itemData(index).toString();
+        if (code != removeLanguageKey) return code;
+    }
+    if (!textLanguage->isEditable()) return textLanguage->currentData().toString();
+    static const QRegularExpression named(QStringLiteral("\\(([A-Za-z0-9_+/-]{1,64})\\)$"));
+    if (const auto match = named.match(text); match.hasMatch()) return match.captured(1);
+    return text;
 }
 
 void OcrServicesDialog::selectTextModel(const QString &key, std::optional<QString> language)
@@ -503,15 +544,16 @@ void OcrServicesDialog::refresh() {
     const auto text=std::ranges::find_if(entries,[&](const auto &s){return s.key()==key;});
     const auto &textService=text==entries.end() ? primary : *text;
     textPanel->setService(textService); formulaPanel->setService(formulaService());
-    {const QSignalBlocker block(textLanguage); textLanguage->setText(textService.language);}
-    textLanguage->setReadOnly(textService.provider!="tesseract" && textService.provider!="cuneiform" && textService.provider!="paddleocr");
-    textLanguage->setToolTip(textLanguage->isReadOnly() ? tr("Language reported by this model.") : tr("Language used by the selected text model."));
+    fillTextLanguages(textService);
+    textLanguage->setToolTip(textService.provider=="tesseract" ? tr("Installed Tesseract languages; type several joined by +, such as rus+eng.")
+        : textService.provider=="cuneiform" ? tr("The languages this Cuneiform reads.")
+        : textService.provider=="paddleocr" ? tr("Language used by the selected text model.") : tr("Language reported by this model."));
     summary->setText(enabled>3 ? tr("Select at most three companion text engines before saving.") : tr("Comparison engines selected: %1 of 3").arg(enabled));
     textPanel->addLanguage->setEnabled(!busy);
     comparisonWarning->setVisible(enabled>3);
     status->setVisible(enabled<=3);
     table->setEnabled(!busy); hosts->setEnabled(!busy); scan->setEnabled(!busy); stopButton->setVisible(busy); add->setEnabled(!busy && entries.size()<64);
-    remove->setEnabled(!busy && selected && !localOcrProvider(entries[row].provider)); usePrimary->setEnabled(!busy && selected && entries[row].supportsText()); useFormula->setEnabled(!busy && selected && entries[row].supportsFormulas()); formulaEngine->setEnabled(!busy); textEngine->setEnabled(!busy); textLanguage->setEnabled(!busy); layoutEndpoint->setEnabled(!busy); layoutThreshold->setEnabled(!busy); automaticLayout->setEnabled(!busy); useLayout->setEnabled(!busy && selected && entries[row].provider=="layout" && entries[row].supportsPageLayout()); token->setEnabled(!busy && selected && !localOcrProvider(entries[row].provider)); saveButton->setEnabled(!busy && enabled<=3);
+    remove->setEnabled(!busy && selected && !localOcrProvider(entries[row].provider)); usePrimary->setEnabled(!busy && selected && entries[row].supportsText()); useFormula->setEnabled(!busy && selected && entries[row].supportsFormulas()); formulaEngine->setEnabled(!busy); textEngine->setEnabled(!busy); layoutEndpoint->setEnabled(!busy); layoutThreshold->setEnabled(!busy); automaticLayout->setEnabled(!busy); useLayout->setEnabled(!busy && selected && entries[row].provider=="layout" && entries[row].supportsPageLayout()); token->setEnabled(!busy && selected && !localOcrProvider(entries[row].provider)); saveButton->setEnabled(!busy && enabled<=3);
 }
 void OcrServicesDialog::discover() {
     if (busy) return; busy=true; stop=std::stop_source{}; const auto cancellation=stop.get_token();

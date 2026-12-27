@@ -433,12 +433,18 @@ private slots:
         auto layout=service("Page layout","layout");layout.provider="layout";
         text1.enabled=text2.enabled=formula.enabled=layout.enabled=false;
         processing::OcrService primary;primary.provider="tesseract";primary.label="Local text";primary.language="rus";
+        // a cuneiform that knows three languages
+        QTemporaryDir bin;QVERIFY(bin.isValid());
+        {QFile fake(bin.filePath("cuneiform"));QVERIFY(fake.open(QIODevice::WriteOnly));
+         fake.write("#!/bin/sh\necho 'Supported languages: eng rus ukr.'\nexit 1\n");fake.close();
+         fake.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner);}
+        const auto oldPath=qgetenv("PATH");const auto restorePath=qScopeGuard([&]{qputenv("PATH",oldPath);});
+        qputenv("PATH",bin.path().toLocal8Bit()+':'+oldPath);
         ui::OcrServicesDialog dialog({text1,text2,formula,vision,layout},primary,nullptr,vision);
         auto *text=dialog.findChild<QComboBox *>("textOcrEngine"),*math=dialog.findChild<QComboBox *>("formulaOcrEngine");
         auto *tabs=dialog.findChild<QTabWidget *>("recognitionSettingsTabs");QVERIFY(tabs);QCOMPARE(tabs->currentIndex(),0);
-        // the local Cuneiform entry, and one more for each language when cuneiform is installed
-        int cuneiform=0;for(int i=0;i<text->count();++i)if(text->itemData(i).toString()=="local-cuneiform")++cuneiform;
-        QVERIFY(cuneiform>=1);QCOMPARE(text->count(),5+cuneiform);QCOMPARE(math->count(),3);
+        // one entry for each engine: the languages are in their own list
+        QCOMPARE(text->count(),5);QCOMPARE(math->count(),3);QVERIFY(text->findData("local-cuneiform")>=0);
         QVERIFY(text->findData(formula.key())<0);QVERIFY(text->findData(layout.key())<0);QVERIFY(math->findData(text1.key())<0);
         QVERIFY(math->itemText(math->findData(formula.key())).contains(formula.model));
         QVERIFY(text->itemText(text->findData(text1.key())).contains(text1.model));
@@ -453,9 +459,22 @@ private slots:
         QCOMPARE(tabs->indexOf(dialog.findChild<QTableWidget *>("ocrServicesTable")->parentWidget()), 2);
         text->setCurrentIndex(text->findData(primary.key()));
         QVERIFY(!addLanguage->isHidden());
-        auto *language=dialog.findChild<QLineEdit *>("textOcrLanguage");QCOMPARE(language->text(),"rus");
-        language->setFocus();language->selectAll();QTest::keyClicks(language,"rus+eng");
+        auto *language=dialog.findChild<QComboBox *>("textOcrLanguage");QVERIFY(language->isEditable());QCOMPARE(language->currentText(),"rus");
+        language->lineEdit()->setFocus();language->lineEdit()->selectAll();QTest::keyClicks(language->lineEdit(),"rus+eng");
         QCOMPARE(dialog.primaryService()->language,"rus+eng");QCOMPARE(dialog.formulaService().key(),formula.key());
+        // Cuneiform: its own languages, chosen from the list
+        text->setCurrentIndex(text->findData("local-cuneiform"));
+        QCOMPARE(dialog.primaryService()->key(),QString("local-cuneiform"));
+        QVERIFY(!language->isEditable());QVERIFY(language->isEnabled());QVERIFY(addLanguage->isHidden());
+        QCOMPARE(language->count(),3);QCOMPARE(language->currentData().toString(),"eng");
+        QCOMPARE(language->itemText(language->findData("ukr")),"Ukrainian (ukr)");
+        language->setCurrentIndex(language->findData("ukr"));
+        QCOMPARE(dialog.primaryService()->language,"ukr");
+        // back to Tesseract: its language is kept
+        text->setCurrentIndex(text->findData(primary.key()));
+        QVERIFY(language->isEditable());QCOMPARE(language->currentText(),"rus+eng");QCOMPARE(dialog.primaryService()->language,"rus+eng");
+        // a remote model reports its language
+        text->setCurrentIndex(text->findData(text1.key()));QVERIFY(!language->isEnabled());
     }
     void addOcrLanguage() {
         QTemporaryDir fixture;
@@ -521,11 +540,14 @@ private slots:
         {
             ui::OcrServicesDialog dialog({}, local);
             auto *models = dialog.findChild<QComboBox *>("textOcrEngine");
+            auto *languages = dialog.findChild<QComboBox *>("textOcrLanguage");
             dialog.findChild<QLineEdit *>("ocrDiscoveryHosts")->setText("http://127.0.0.1:1");
             dialog.show();
-            QTRY_VERIFY(models->isEnabled() && models->findText("Tesseract custom_book (local)") >= 0);
+            QTRY_VERIFY(languages->isEnabled() && languages->findData("custom_book") >= 0);
+            QCOMPARE(models->currentText(), "Tesseract");
+            QCOMPARE(languages->currentText(), "eng+fra");
             QVERIFY(!dialog.primaryService());
-            models->setCurrentIndex(models->findText("Tesseract French (local)"));
+            languages->setCurrentIndex(languages->findText("French (fra)"));
             QVERIFY(dialog.primaryService());
             QCOMPARE(dialog.primaryService()->language, "fra");
             const auto formula = dialog.formulaService().key();
@@ -537,11 +559,12 @@ private slots:
                 picker->setTextValue("French (fra)");
                 picker->accept();
             });
-            int index = models->findText("Remove Tesseract language from list…");
+            int index = languages->findText("Remove Tesseract language from list…");
             QVERIFY(index >= 0);
-            models->setCurrentIndex(index);
-            models->activated(index);
-            QCOMPARE(models->findText("Tesseract French (local)"), -1);
+            languages->setCurrentIndex(index);
+            languages->activated(index);
+            QCOMPARE(languages->findData("fra"), -1);
+            QCOMPARE(languages->currentText(), "fra");
             QCOMPARE(dialog.primaryService()->language, "fra");
             QCOMPARE(dialog.formulaService().key(), formula);
             QVERIFY(!settings.value(hiddenKey).toStringList().contains("fra"));
@@ -551,11 +574,12 @@ private slots:
             QVERIFY(QFileInfo::exists(fixture.filePath("fra.traineddata")));
         }
         {
+            local.language = "eng";
             ui::OcrServicesDialog dialog({}, local);
-            auto *models = dialog.findChild<QComboBox *>("textOcrEngine");
+            auto *languages = dialog.findChild<QComboBox *>("textOcrLanguage");
             dialog.show();
-            QTRY_VERIFY(models->isEnabled() && models->findText("Tesseract custom_book (local)") >= 0);
-            QCOMPARE(models->findText("Tesseract French (local)"), -1);
+            QTRY_VERIFY(languages->isEnabled() && languages->findData("custom_book") >= 0);
+            QCOMPARE(languages->findData("fra"), -1);
             QTimer::singleShot(0, this, [] {
                 auto *picker = qobject_cast<QDialog *>(QApplication::activeModalWidget());
                 QVERIFY(picker);
@@ -568,12 +592,10 @@ private slots:
                 QCOMPARE(add->text(), "Add to selection");
                 add->click();
             });
-            const int index = models->findText("Add Tesseract language…");
-            QVERIFY(index >= 0);
-            models->setCurrentIndex(index);
-            models->activated(index);
-            QTRY_COMPARE(models->currentText(), "Tesseract French (local)");
-            QCOMPARE(dialog.primaryService()->language, "fra");
+            dialog.findChild<QPushButton *>("addSettingsOcrLanguage")->click();
+            QTRY_VERIFY(languages->findData("fra") >= 0);
+            QCOMPARE(languages->currentText(), "eng+fra");
+            QCOMPARE(dialog.primaryService()->language, "eng+fra");
             dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
             QVERIFY(!settings.value(hiddenKey).toStringList().contains("fra"));
         }

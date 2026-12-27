@@ -36,6 +36,8 @@ private:
     void refreshLocalLanguages();
     void selectTextModel(const QString &key, std::optional<QString> language = {});
     void populateTextModels();
+    void fillTextLanguages(const processing::OcrService &service);
+    QString textLanguageCode() const;
     void populate(int selected=0);
     void refresh();
     void choosePrimary();
@@ -46,7 +48,9 @@ private:
     QString selectedPrimary;
     QString selectedFormula;
     QComboBox *formulaEngine,*textEngine;
-    QLineEdit *layoutEndpoint,*textLanguage;
+    QLineEdit *layoutEndpoint;
+    QComboBox *textLanguage;	// the languages the text model offers
+    QString languageListKey;	// what textLanguage was filled for
     QDoubleSpinBox *layoutThreshold;
     QCheckBox *automaticLayout;
     QString layoutAuth;
