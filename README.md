@@ -30,7 +30,7 @@ approve corrections before exporting your document.
 - **Page preparation and batch OCR.** Rotate, deskew, improve contrast, restore
   damaged scans, edit regions, and recognize individual blocks or entire books.
   Saved coordinate transforms preserve text and corrections as geometry changes.
-  Import images, PDFs, DjVu files, scanner pages, and clipboard images.
+  Import images, PDFs, DjVu files, multi-page TIFF files (a page each), scanner pages, and clipboard images.
 - **Learning and evaluation.** Teach recurring symbol errors, adapt native OCR
   profiles from reviewed examples, and compare pipelines using CER/WER and timing
   measurements in the experiments window or `yagf2-benchmark` CLI.
@@ -158,7 +158,7 @@ for AirScan discovery, `sane-airscan`; DjVu uses `djvulibre-bin`; PDF/A uses
 
 ## First document
 
-1. **Open** an image, PDF, or DjVu file, **Scan** a page, or paste an image with
+1. **Open** an image, multi-page TIFF, PDF, or DjVu file, **Scan** a page, or paste an image with
    **Ctrl+Shift+V**.
 2. Open **Tools → Recognition settings…**. Select the text model and language,
    then choose a formula model independently. **Refresh models** checks configured

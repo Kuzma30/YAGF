@@ -83,22 +83,30 @@ static void testUnrecognizedProjectSaving(const QTemporaryDir &directory)
     {
         // TIFF opens without Qt's TIFF plugin (src/core/tiffimageplugin.cpp):
         // a bilevel G4 scan, as scanners write them
+        // pages of width x height with a black band through the middle
+        const auto writeTiff = [](const QString &path, const std::vector<QSize> &sizes) {
+            TIFF *tif = TIFFOpen(path.toLocal8Bit().constData(), "w");
+            assert(tif);
+            for (const auto &size : sizes) {
+                TIFFSetField(tif, TIFFTAG_IMAGEWIDTH, size.width()); TIFFSetField(tif, TIFFTAG_IMAGELENGTH, size.height());
+                TIFFSetField(tif, TIFFTAG_BITSPERSAMPLE, 1); TIFFSetField(tif, TIFFTAG_SAMPLESPERPIXEL, 1);
+                TIFFSetField(tif, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_MINISWHITE);
+                TIFFSetField(tif, TIFFTAG_COMPRESSION, COMPRESSION_CCITTFAX4);
+                TIFFSetField(tif, TIFFTAG_ROWSPERSTRIP, size.height());
+                TIFFSetField(tif, TIFFTAG_XRESOLUTION, 300.f); TIFFSetField(tif, TIFFTAG_YRESOLUTION, 300.f);
+                TIFFSetField(tif, TIFFTAG_RESOLUTIONUNIT, RESUNIT_INCH);
+                if (sizes.size() > 1) TIFFSetField(tif, TIFFTAG_SUBFILETYPE, FILETYPE_PAGE);
+                std::vector<uint8_t> line((size.width() + 7) / 8);
+                for (int y = 0; y < size.height(); ++y) {
+                    std::fill(line.begin(), line.end(), uint8_t(y >= size.height() * 2 / 5 && y < size.height() * 3 / 5 ? 0xff : 0));
+                    assert(TIFFWriteScanline(tif, line.data(), y, 0) >= 0);
+                }
+                assert(TIFFWriteDirectory(tif));
+            }
+            TIFFClose(tif);
+        };
         const auto tiffPath = directory.filePath("scan.tif");
-        TIFF *tif = TIFFOpen(tiffPath.toLocal8Bit().constData(), "w");
-        assert(tif);
-        TIFFSetField(tif, TIFFTAG_IMAGEWIDTH, 320); TIFFSetField(tif, TIFFTAG_IMAGELENGTH, 200);
-        TIFFSetField(tif, TIFFTAG_BITSPERSAMPLE, 1); TIFFSetField(tif, TIFFTAG_SAMPLESPERPIXEL, 1);
-        TIFFSetField(tif, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_MINISWHITE);
-        TIFFSetField(tif, TIFFTAG_COMPRESSION, COMPRESSION_CCITTFAX4);
-        TIFFSetField(tif, TIFFTAG_ROWSPERSTRIP, 200);
-        TIFFSetField(tif, TIFFTAG_XRESOLUTION, 300.f); TIFFSetField(tif, TIFFTAG_YRESOLUTION, 300.f);
-        TIFFSetField(tif, TIFFTAG_RESOLUTIONUNIT, RESUNIT_INCH);
-        std::vector<uint8_t> line(40);
-        for (uint32_t y = 0; y < 200; ++y) {
-            std::fill(line.begin(), line.end(), uint8_t(y >= 80 && y < 120 ? 0xff : 0));
-            assert(TIFFWriteScanline(tif, line.data(), y, 0) >= 0);
-        }
-        TIFFClose(tif);
+        writeTiff(tiffPath, {QSize(320, 200)});
         yagf::ui::MainWindow window;
         window.show();
         window.loadSource(tiffPath);
@@ -107,6 +115,17 @@ static void testUnrecognizedProjectSaving(const QTemporaryDir &directory)
         wait([&] { return recognize->isEnabled() && pages->count() == 1; });
         auto *view = window.findChild<yagf::ui::PageView *>();
         wait([&] { return view->scene()->sceneRect().size().toSize() == QSize(320, 200); });
+        // a TIFF of several pages opens as pages, like a PDF
+        const auto bookPath = directory.filePath("book.tif");
+        writeTiff(bookPath, {QSize(320, 200), QSize(240, 160), QSize(280, 180)});
+        window.loadSource(bookPath);
+        wait([&] { return recognize->isEnabled() && pages->count() == 3; });
+        wait([&] { return view->scene()->sceneRect().size().toSize() == QSize(320, 200); });
+        pages->setCurrentRow(1);
+        wait([&] { return view->scene()->sceneRect().size().toSize() == QSize(240, 160); });
+        pages->setCurrentRow(2);
+        wait([&] { return view->scene()->sceneRect().size().toSize() == QSize(280, 180); });
+        wait([&] { return !pages->item(2)->icon().isNull(); });
     }
     const auto imagePath = directory.filePath("unrecognized.png");
     QImage image(200, 100, QImage::Format_RGB32); image.fill(Qt::red); assert(image.save(imagePath));

@@ -77,7 +77,7 @@ add_library(yagf_imaging STATIC
     src/processing/pagesource.cpp src/processing/pagesource.h
     src/processing/imageprocessor.cpp src/processing/imageprocessor.h src/processing/pagebend.cpp
     src/processing/symbolshape.cpp src/processing/symbolshape.h)
-target_link_libraries(yagf_imaging PUBLIC yagf_core Qt6::Gui PRIVATE ${OpenCV_LIBS})
+target_link_libraries(yagf_imaging PUBLIC yagf_core Qt6::Gui PRIVATE yagf_tiff ${OpenCV_LIBS})
 target_include_directories(yagf_imaging PUBLIC src/processing)
 
 # Symbol augmentation uses source pixels and optional character-box OCR without
@@ -391,7 +391,7 @@ if(BUILD_TESTING)
     target_link_libraries(ocrengine_tests PRIVATE yagf_processing)
     add_test(NAME ocrengine_tests COMMAND ocrengine_tests)
     qt_add_executable(tiffimage_tests tests/tiffimage_tests.cpp)
-    target_link_libraries(tiffimage_tests PRIVATE yagf_tiff TIFF::TIFF Qt6::Test)
+    target_link_libraries(tiffimage_tests PRIVATE yagf_tiff yagf_processing TIFF::TIFF Qt6::Test)
     add_test(NAME tiffimage_tests COMMAND tiffimage_tests)
     set_tests_properties(tiffimage_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     qt_add_executable(cuneiformengine_tests tests/cuneiformengine_tests.cpp)

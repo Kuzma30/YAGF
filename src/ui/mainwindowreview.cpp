@@ -85,7 +85,7 @@ void MainWindow::refreshRenderedPageIfNeeded()
 
 void MainWindow::configureRendering()
 {
-    if (processor.isBusy() || exportBusy || !processing::isPagedSource(originalPath) || !maybeApplyEditor()) return;
+    if (processor.isBusy() || exportBusy || !processing::rendersAtDpi(originalPath) || !maybeApplyEditor()) return;
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Rendering resolution"));
     auto *layout = new QFormLayout(&dialog);

@@ -61,8 +61,13 @@ std::expected<QImage, ExportResult> readExportPage(const core::OcrDocument &docu
     if (isPagedSource(sourcePath)) {
         const QString prefix = temporary.filePath(QStringLiteral("page"));
         const auto [program, arguments, outputPath] = pageRenderCommand(sourcePath, sourceReference.page, prefix, false, dpi);
-        const auto rendered = detail::runExportCommand(program, arguments, cancelled);
-        if (rendered.status != ExportResult::Status::Success) return std::unexpected(rendered);
+        if (program.isEmpty()) {	// a TIFF page
+            if (!writeTiffPage(sourcePath, sourceReference.page, outputPath))
+                return std::unexpected(failure(QStringLiteral("Could not read page %1 of %2.").arg(sourceReference.page).arg(sourcePath)));
+        } else {
+            const auto rendered = detail::runExportCommand(program, arguments, cancelled);
+            if (rendered.status != ExportResult::Status::Success) return std::unexpected(rendered);
+        }
         imagePath = outputPath;
     }
     QImageReader reader(imagePath);
@@ -70,7 +75,7 @@ std::expected<QImage, ExportResult> readExportPage(const core::OcrDocument &docu
     QImage source = reader.read();
     if (source.isNull())
         return std::unexpected(failure(QStringLiteral("Could not read page %1: %2").arg(number).arg(reader.errorString())));
-    if (!page && document.rendering.adaptive && isPagedSource(sourcePath)) {
+    if (!page && document.rendering.adaptive && rendersAtDpi(sourcePath)) {
         dpi = ImageProcessor::recommendedRenderDpi(source);
         while (dpi > 150 && double(source.width()) * source.height() * dpi * dpi / 22500 > 80000000)
             dpi = dpi == 400 ? 300 : dpi == 300 ? 200 : 150;
@@ -89,8 +94,8 @@ std::expected<QImage, ExportResult> readExportPage(const core::OcrDocument &docu
     if (!processed) return std::unexpected(failure(processed.error()));
     if (page && (processed->width() != page->width || processed->height() != page->height))
         return std::unexpected(failure(QStringLiteral("Processed dimensions changed on page %1.").arg(number)));
-    if (preserveImageDpi && !isPagedSource(sourcePath)) return std::move(*processed);
-    const int outputDpi = isPagedSource(sourcePath) ? dpi : 150;
+    if (preserveImageDpi && !rendersAtDpi(sourcePath)) return std::move(*processed);
+    const int outputDpi = rendersAtDpi(sourcePath) ? dpi : 150;
     processed->setDotsPerMeterX(qRound(outputDpi / 0.0254));
     processed->setDotsPerMeterY(qRound(outputDpi / 0.0254));
     return std::move(*processed);

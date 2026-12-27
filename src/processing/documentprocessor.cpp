@@ -352,6 +352,15 @@ void DocumentProcessor::openDocument(const QString &path)
     }
     documentSource = path;
     renderPrefix = QUuid::createUuid().toString(QUuid::WithoutBraces) + QLatin1Char('-');
+    if (pageSourceKind(path) == PageSourceKind::Tiff) {
+        // read here: the pages of a TIFF need no program
+        const int count = tiffPageCount(path);
+        QMetaObject::invokeMethod(this, [this, count] {
+            if (count < 1 || count > 100000) emit failed(tr("Could not read a valid document page count."));
+            else emit documentOpened(count);
+        }, Qt::QueuedConnection);
+        return;
+    }
     const auto command = pageCountCommand(path);
     start(Job::DocumentInfo, command.program, command.arguments);
 }
@@ -393,6 +402,13 @@ void DocumentProcessor::startNextThumbnail()
         return;
     }
     const auto command = pageRenderCommand(sourcePath(nextThumbnail), sourcePage(nextThumbnail), output, true);
+    if (command.program.isEmpty()) {
+        const int completed = nextThumbnail++;
+        if (writeTiffPage(sourcePath(completed), sourcePage(completed), command.outputPath, true))
+            emit thumbnailReady(completed, command.outputPath);
+        QMetaObject::invokeMethod(this, &DocumentProcessor::startNextThumbnail, Qt::QueuedConnection);
+        return;
+    }
     thumbnailProcess.start(command.program, command.arguments);
 }
 
@@ -423,6 +439,11 @@ QString DocumentProcessor::pageFile(int number) const
 void DocumentProcessor::selectRenderDpi(int number, int overrideDpi)
 {
     const auto *page = book ? book->page(number) : nullptr;
+    if (isPagedSource(sourcePath(number)) && !rendersAtDpi(sourcePath(number))) {
+        renderedDpis[number] = 150;	// as for an image
+        adaptivePilot = false;
+        return;
+    }
     if (overrideDpi == -1) renderedDpis[number] = 150;
     else if (core::validRenderDpi(overrideDpi)) renderedDpis[number] = overrideDpi;
     else if (page) renderedDpis[number] = page->renderDpi;
@@ -432,7 +453,7 @@ void DocumentProcessor::selectRenderDpi(int number, int overrideDpi)
 
 bool DocumentProcessor::adaptRenderedPage(int number)
 {
-    if (!adaptivePilot || !isPagedSource(sourcePath(number))) return false;
+    if (!adaptivePilot || !rendersAtDpi(sourcePath(number))) return false;
     adaptivePilot = false;
     const QImage pilot(pageFile(number));
     int dpi = ImageProcessor::recommendedRenderDpi(pilot);
@@ -454,6 +475,15 @@ void DocumentProcessor::renderDocumentPage(int pageNumber, int dpiOverride)
         emit pageRendered(pageNumber, pageFile(pageNumber)); return;
     }
     const auto command = pageRenderCommand(sourcePath(pageNumber), sourcePage(pageNumber), pagePrefix(pageNumber), false, selectedRenderDpi(pageNumber));
+    if (command.program.isEmpty()) {
+        if (!writeTiffPage(sourcePath(pageNumber), sourcePage(pageNumber), command.outputPath)) {
+            emit failed(tr("Could not read page %1 of %2.").arg(sourcePage(pageNumber)).arg(QFileInfo(sourcePath(pageNumber)).fileName()));
+            return;
+        }
+        readyDpis[pageNumber] = selectedRenderDpi(pageNumber);
+        emit pageRendered(pageNumber, command.outputPath);
+        return;
+    }
     start(Job::DocumentRender, command.program, command.arguments);
 }
 
@@ -920,6 +950,14 @@ void DocumentProcessor::startNextBatchPage()
     const auto command = pageRenderCommand(sourcePath(number), sourcePage(number), pagePrefix(number), false, selectedRenderDpi(number));
     const QString imagePath = command.outputPath;
     if (QFileInfo::exists(imagePath)) {
+        prepareBatchImage(imagePath);
+        return;
+    }
+    if (command.program.isEmpty()) {
+        if (!writeTiffPage(sourcePath(number), sourcePage(number), imagePath)) {
+            finishBatchError(tr("Could not read page %1 of %2.").arg(sourcePage(number)).arg(QFileInfo(sourcePath(number)).fileName()));
+            return;
+        }
         prepareBatchImage(imagePath);
         return;
     }

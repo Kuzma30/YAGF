@@ -1808,7 +1808,7 @@ void MainWindow::setBusy(bool busy)
     mathMode->setEnabled(!blocked);
     unicodeFormulasAction->setEnabled(!blocked);
     splitBlocksButton->setEnabled(!blocked && !imagePath.isEmpty());
-    renderingAction->setEnabled(!blocked && processing::isPagedSource(originalPath));
+    renderingAction->setEnabled(!blocked && processing::rendersAtDpi(originalPath));
     undoAction->setEnabled(!blocked && undoStack.canUndo());
     redoAction->setEnabled(!blocked && undoStack.canRedo());
     recognizeAction->setEnabled(!blocked && !imagePath.isEmpty());
@@ -1852,7 +1852,7 @@ void MainWindow::updatePageControls()
     if (nativeTrainingAction) nativeTrainingAction->setEnabled(available && !originalPath.isEmpty());
     if (ocrServicesAction) ocrServicesAction->setEnabled(available);
     if (ocrReadingsAction) ocrReadingsAction->setEnabled(available && !imagePath.isEmpty() && document.page(currentPage) && (!document.page(currentPage)->ocrReadings.isEmpty() || !document.page(currentPage)->recognitionHistory.runs.isEmpty()));
-    if (renderingAction) renderingAction->setEnabled(available && processing::isPagedSource(originalPath));
+    if (renderingAction) renderingAction->setEnabled(available && processing::rendersAtDpi(originalPath));
     if (preserveFormattingAction) preserveFormattingAction->setEnabled(available);
     if (rawOcrOutputAction) rawOcrOutputAction->setEnabled(available);
     if (currentPageExportAction) currentPageExportAction->setEnabled(available && !imagePath.isEmpty());
@@ -2067,7 +2067,7 @@ void MainWindow::loadSource(const QString &path)
     const QFileInfo source(path);
     if (!source.isFile() || (!processing::isPagedSource(path) &&
                               !QImageReader(path).canRead())) {
-        showError(tr("This file is not a readable image, PDF or DjVu: %1").arg(path));
+        showError(tr("This file is not a readable image, TIFF, PDF or DjVu: %1").arg(path));
         return;
     }
     if (!maybeSave()) return;

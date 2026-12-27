@@ -8,6 +8,9 @@
 
 #include <tiffio.h>
 
+#include "documentprocessor.h"
+#include "pagesource.h"
+
 #include <vector>
 
 Q_IMPORT_PLUGIN(TiffImagePlugin)
@@ -163,6 +166,59 @@ private slots:
         QVERIFY(!reader.jumpToImage(3));
     }
 
+    // A TIFF of several pages opens as a document of pages, like a PDF;
+    // a TIFF of one page stays an image
+    void opensPagesOfATiff()
+    {
+        using namespace yagf::processing;
+        QTemporaryDir dir;
+        const QString book = dir.filePath("book.tif"), single = dir.filePath("single.tif");
+        QVERIFY(writeTiff(book, {{40, 30, 1, 1, PHOTOMETRIC_MINISWHITE, COMPRESSION_CCITTFAX4, 300},
+                                 {50, 36, 8, 1, PHOTOMETRIC_MINISBLACK, COMPRESSION_LZW, 200},
+                                 {60, 44, 8, 3, PHOTOMETRIC_RGB, COMPRESSION_LZW, 150}}));
+        QVERIFY(writeTiff(single, {{40, 30, 1, 1, PHOTOMETRIC_MINISWHITE, COMPRESSION_CCITTFAX4, 300}}));
+        QCOMPARE(tiffPageCount(book), 3);
+        QCOMPARE(tiffPageCount(single), 1);
+        QCOMPARE(tiffPageCount(dir.filePath("missing.tif")), 0);
+        QVERIFY(pageSourceKind(book) == PageSourceKind::Tiff);
+        QVERIFY(isPagedSource(book) && !rendersAtDpi(book));
+        QVERIFY(pageSourceKind(single) == PageSourceKind::Image && !isPagedSource(single));
+
+        DocumentProcessor processor;
+        QSignalSpy opened(&processor, &DocumentProcessor::documentOpened);
+        QSignalSpy rendered(&processor, &DocumentProcessor::pageRendered);
+        QSignalSpy thumbnails(&processor, &DocumentProcessor::thumbnailReady);
+        QSignalSpy failed(&processor, &DocumentProcessor::failed);
+        processor.openDocument(book);
+        QTRY_COMPARE(opened.size(), 1);
+        QCOMPARE(opened.first().first().toInt(), 3);
+        // every page as it is: its size and resolution, not drawn at 150 dpi
+        const QList<QSize> sizes{{40, 30}, {50, 36}, {60, 44}};
+        const QList<int> dpis{300, 200, 150};
+        for (int n = 1; n <= 3; ++n) {
+            processor.renderDocumentPage(n);
+            QTRY_COMPARE(rendered.size(), n);
+            QCOMPARE(rendered.last().at(0).toInt(), n);
+            const QImage page(rendered.last().at(1).toString());
+            QCOMPARE(page.size(), sizes[n - 1]);
+            QCOMPARE(qRound(page.dotsPerMeterY() * 0.0254), dpis[n - 1]);
+            QVERIFY(blackAt(page, 12, 12));
+            QCOMPARE(processor.renderedDpi(n), 150);
+        }
+        processor.startThumbnails(3);
+        QTRY_COMPARE(thumbnails.size(), 3);
+        for (const auto &thumbnail : thumbnails) {
+            const QImage image(thumbnail.at(1).toString());
+            QVERIFY(!image.isNull() && std::max(image.width(), image.height()) == 160);
+        }
+        QVERIFY(failed.isEmpty());
+        // a page the file does not have
+        processor.renderDocumentPage(1);
+        QTRY_COMPARE(rendered.size(), 4);	// already there
+        QVERIFY(!writeTiffPage(book, 4, dir.filePath("none.png")));
+        QVERIFY(!QFile::exists(dir.filePath("none.png")));
+    }
+
     // found by its content, without a name: from memory, as for clipboard data
     void readsFromMemoryByContent()
     {
@@ -214,5 +270,5 @@ private slots:
     }
 };
 
-QTEST_GUILESS_MAIN(TiffImageTests)
+QTEST_MAIN(TiffImageTests)
 #include "tiffimage_tests.moc"
