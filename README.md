@@ -231,8 +231,9 @@ cmake --install build --prefix "$HOME/.local"
 ```
 
 Ensure `~/.local/bin` is on your desktop session's PATH. Build requirements are
-CMake 3.21+, a C++23 compiler, Qt 6.2+, and OpenCV 4.4+ with core, imgproc,
-features2d, and calib3d. Build `.deb` and AppImage artifacts with the scripts in
+CMake 3.21+, a C++23 compiler, Qt 6.2+, OpenCV 4.4+ with core, imgproc,
+features2d, and calib3d, and libtiff (`libtiff-dev`: YAGF reads TIFF itself, so Qt's
+TIFF plugin from qt6-image-formats-plugins is not needed). Build `.deb` and AppImage artifacts with the scripts in
 [packaging](packaging/README.md); additional CMake arguments are supported.
 
 ## Documentation and license

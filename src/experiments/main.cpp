@@ -1,5 +1,6 @@
 #include "experimentrunner.h"
 #include "projectfile.h"
+#include <QtPlugin>
 #include <QGuiApplication>
 #include <QCommandLineParser>
 #include <QDateTime>
@@ -12,6 +13,9 @@
 #include <cstdio>
 
 namespace { volatile std::sig_atomic_t interrupted=0; void interrupt(int){interrupted=1;} }
+// TIFF through libtiff (src/core/tiffimageplugin.h)
+Q_IMPORT_PLUGIN(TiffImagePlugin)
+
 int main(int argc,char **argv)
 {
     if(qEnvironmentVariableIsEmpty("DISPLAY") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))qputenv("QT_QPA_PLATFORM","offscreen");

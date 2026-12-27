@@ -1,10 +1,14 @@
 #include "ui/mainwindow.h"
 
+#include <QtPlugin>
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QFileInfo>
 #include <QIcon>
 #include <QUrl>
+
+// TIFF through libtiff (src/core/tiffimageplugin.h)
+Q_IMPORT_PLUGIN(TiffImagePlugin)
 
 int main(int argc, char **argv)
 {

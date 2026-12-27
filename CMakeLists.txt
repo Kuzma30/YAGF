@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(OpenCV 4.4 REQUIRED COMPONENTS core imgproc features2d calib3d)
 find_package(Qt6 6.2 REQUIRED COMPONENTS Core Gui Widgets Concurrent Network)
+find_package(TIFF REQUIRED)
 qt_standard_project_setup()
 set(CMAKE_AUTORCC ON)
 
@@ -61,6 +62,12 @@ add_library(yagf_core STATIC
     src/core/wordeditor.cpp src/core/wordeditor.h)
 target_link_libraries(yagf_core PUBLIC Qt6::Core Qt6::Gui)
 target_include_directories(yagf_core PUBLIC src/core)
+
+# TIFF through libtiff, a Qt image plugin built in (Q_IMPORT_PLUGIN(TiffImagePlugin)
+# in each program that reads images): Qt's own needs qt6-image-formats-plugins.
+add_library(yagf_tiff STATIC src/core/tiffimageplugin.cpp src/core/tiffimageplugin.h)
+target_compile_definitions(yagf_tiff PRIVATE QT_STATICPLUGIN)
+target_link_libraries(yagf_tiff PUBLIC Qt6::Core Qt6::Gui PRIVATE TIFF::TIFF)
 
 # Image/source operations have no OCR, network, or job-controller dependency.
 add_library(yagf_imaging STATIC
@@ -136,7 +143,7 @@ target_link_libraries(yagf_experiments PUBLIC yagf_core yagf_ocr yagf_imaging ya
 target_include_directories(yagf_experiments PUBLIC src/experiments)
 
 qt_add_executable(yagf2-benchmark src/experiments/main.cpp)
-target_link_libraries(yagf2-benchmark PRIVATE yagf_experiments)
+target_link_libraries(yagf2-benchmark PRIVATE yagf_experiments yagf_tiff)
 target_compile_definitions(yagf2-benchmark PRIVATE YAGF_VERSION="${PROJECT_VERSION}")
 
 qt_add_executable(yagf2
@@ -156,7 +163,7 @@ target_sources(yagf2 PRIVATE src/ui/aireviewdialog.cpp src/ui/aireviewdialog.h)
 target_sources(yagf2 PRIVATE src/ui/spellhighlighter.cpp src/ui/spellhighlighter.h)
 target_sources(yagf2 PRIVATE src/ui/symbolrulesdialog.cpp src/ui/symbolrulesdialog.h)
 target_compile_definitions(yagf2 PRIVATE YAGF_VERSION="${PROJECT_VERSION}")
-target_link_libraries(yagf2 PRIVATE yagf_experiments yagf_core yagf_processing yagf_export Qt6::Widgets Qt6::Concurrent Qt6::Network)
+target_link_libraries(yagf2 PRIVATE yagf_experiments yagf_core yagf_processing yagf_export yagf_tiff Qt6::Widgets Qt6::Concurrent Qt6::Network)
 
 install(TARGETS yagf2 yagf2-benchmark RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES packaging/io.github.andrei_b.YAGF.desktop
@@ -346,7 +353,7 @@ if(BUILD_TESTING)
     target_sources(mainwindow_tests PRIVATE src/ui/aireviewdialog.cpp src/ui/aireviewdialog.h)
     target_sources(mainwindow_tests PRIVATE src/ui/spellhighlighter.cpp src/ui/spellhighlighter.h)
     target_sources(mainwindow_tests PRIVATE src/ui/symbolrulesdialog.cpp src/ui/symbolrulesdialog.h)
-    target_link_libraries(mainwindow_tests PRIVATE yagf_experiments yagf_processing yagf_export Qt6::Widgets Qt6::Concurrent Qt6::Network Qt6::Test)
+    target_link_libraries(mainwindow_tests PRIVATE yagf_experiments yagf_processing yagf_export yagf_tiff TIFF::TIFF Qt6::Widgets Qt6::Concurrent Qt6::Network Qt6::Test)
     target_include_directories(mainwindow_tests PRIVATE src/ui)
     add_test(NAME mainwindow_tests COMMAND mainwindow_tests)
     set_tests_properties(mainwindow_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -383,6 +390,10 @@ if(BUILD_TESTING)
     qt_add_executable(ocrengine_tests tests/ocrengine_tests.cpp)
     target_link_libraries(ocrengine_tests PRIVATE yagf_processing)
     add_test(NAME ocrengine_tests COMMAND ocrengine_tests)
+    qt_add_executable(tiffimage_tests tests/tiffimage_tests.cpp)
+    target_link_libraries(tiffimage_tests PRIVATE yagf_tiff TIFF::TIFF Qt6::Test)
+    add_test(NAME tiffimage_tests COMMAND tiffimage_tests)
+    set_tests_properties(tiffimage_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     qt_add_executable(cuneiformengine_tests tests/cuneiformengine_tests.cpp)
     target_link_libraries(cuneiformengine_tests PRIVATE yagf_processing Qt6::Gui)
     add_test(NAME cuneiformengine_tests COMMAND cuneiformengine_tests)

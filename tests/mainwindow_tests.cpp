@@ -1,4 +1,9 @@
 #include "mainwindow.h"
+#include <QtPlugin>
+#include <tiffio.h>
+#include <vector>
+
+Q_IMPORT_PLUGIN(TiffImagePlugin)
 #include "exportpage.h"
 #include "projectfile.h"
 #include "verificationcontroller.h"
@@ -75,6 +80,34 @@ static void testUnrecognizedProjectSaving(const QTemporaryDir &directory)
         while (!ready() && timer.elapsed() < 10000) { QApplication::processEvents(); QThread::msleep(5); }
         assert(ready());
     };
+    {
+        // TIFF opens without Qt's TIFF plugin (src/core/tiffimageplugin.cpp):
+        // a bilevel G4 scan, as scanners write them
+        const auto tiffPath = directory.filePath("scan.tif");
+        TIFF *tif = TIFFOpen(tiffPath.toLocal8Bit().constData(), "w");
+        assert(tif);
+        TIFFSetField(tif, TIFFTAG_IMAGEWIDTH, 320); TIFFSetField(tif, TIFFTAG_IMAGELENGTH, 200);
+        TIFFSetField(tif, TIFFTAG_BITSPERSAMPLE, 1); TIFFSetField(tif, TIFFTAG_SAMPLESPERPIXEL, 1);
+        TIFFSetField(tif, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_MINISWHITE);
+        TIFFSetField(tif, TIFFTAG_COMPRESSION, COMPRESSION_CCITTFAX4);
+        TIFFSetField(tif, TIFFTAG_ROWSPERSTRIP, 200);
+        TIFFSetField(tif, TIFFTAG_XRESOLUTION, 300.f); TIFFSetField(tif, TIFFTAG_YRESOLUTION, 300.f);
+        TIFFSetField(tif, TIFFTAG_RESOLUTIONUNIT, RESUNIT_INCH);
+        std::vector<uint8_t> line(40);
+        for (uint32_t y = 0; y < 200; ++y) {
+            std::fill(line.begin(), line.end(), uint8_t(y >= 80 && y < 120 ? 0xff : 0));
+            assert(TIFFWriteScanline(tif, line.data(), y, 0) >= 0);
+        }
+        TIFFClose(tif);
+        yagf::ui::MainWindow window;
+        window.show();
+        window.loadSource(tiffPath);
+        auto *pages = window.findChild<QListWidget *>("pageMiniatures");
+        auto *recognize = window.findChild<QAction *>("recognizeAllAction");
+        wait([&] { return recognize->isEnabled() && pages->count() == 1; });
+        auto *view = window.findChild<yagf::ui::PageView *>();
+        wait([&] { return view->scene()->sceneRect().size().toSize() == QSize(320, 200); });
+    }
     const auto imagePath = directory.filePath("unrecognized.png");
     QImage image(200, 100, QImage::Format_RGB32); image.fill(Qt::red); assert(image.save(imagePath));
     const auto pdfPath = directory.filePath("unrecognized.pdf");
