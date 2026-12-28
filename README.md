@@ -25,7 +25,9 @@ approve corrections before exporting your document.
   live rendered preview, use supported Unicode formulas, and export LaTeX or
   typeset formulas in formatted PDFs.
 - **Source-linked editing and review.** Select words or blocks directly on the
-  scan, check spelling, work through a verification queue, and undo edits.
+  scan, check spelling with Hunspell (several languages at once, a personal
+  dictionary), see uncertain words marked in the text, find and replace over
+  the document, work through a verification queue, and undo edits.
   Reviewed corrections survive recognition reruns when safely matched.
 - **Page preparation and batch OCR.** Rotate, deskew, improve contrast, restore
   damaged scans, edit regions, and recognize individual blocks or entire books.
@@ -39,7 +41,7 @@ approve corrections before exporting your document.
   profiles from reviewed examples, and compare pipelines using CER/WER and timing
   measurements in the experiments window or `yagf2-benchmark` CLI.
 - **Document export.** Export the current page or a whole document. Produce editable Word
-  documents (.docx) with Pandoc, searchable or formatted PDFs, HTML, plain text,
+  documents (.docx), OpenDocument text, RTF and EPUB e-books with Pandoc, searchable or formatted PDFs, HTML, plain text,
   structured JSON, LaTeX documents, and portable projects. Optional host tools
   provide DjVu conversion and PDF/A export.
 
@@ -244,6 +246,8 @@ TIFF plugin from qt6-image-formats-plugins is not needed). Build `.deb` and AppI
 
 - [User guide](docs/user-guide.md): detailed recognition, correction, layout,
   export, and training workflows.
+- [YAGF and ABBYY FineReader](docs/finereader-comparison.md): what works the
+  same way, what was added, and what is still missing.
 - [Packaging guide](packaging/README.md): Ubuntu packages, AppImages, and optional
   runtime tools.
 - [Architecture](ARCHITECTURE.md): source layout and component boundaries.

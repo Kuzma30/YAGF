@@ -72,6 +72,28 @@ int main(int argc,char **argv)
             assert(xml.contains("<m:f>") && xml.contains("<w:tbl>") && xml.contains("<w:drawing>"));
         }
         assert(QDir(directory.path()).entryList({"yagf-assets-*"}, QDir::Dirs) == assetsBefore);
+        // the same document as OpenDocument text, rich text and an e-book
+        using F = processing::DocxExporter::Format;
+        for (const auto format : {F::Odt, F::Rtf, F::Epub}) {
+            const QString path = directory.filePath("document." + processing::DocxExporter::suffix(format));
+            const auto written = processing::DocxExporter::write(book, path, cancelled, {}, format);
+            if (written.status != processing::ExportResult::Status::Success) qFatal("%s", qPrintable(written.error));
+            QFile out(path);
+            assert(out.open(QIODevice::ReadOnly));
+            const QByteArray head = out.read(8);
+            if (format == F::Rtf) {
+                const QByteArray rtf = head + out.readAll();
+                assert(rtf.startsWith("{\\rtf1") && rtf.count("\\page ") == 1);
+                assert(rtf.contains("Second page"));
+            } else assert(head.startsWith(QByteArray("PK\003\004", 4)));
+            if (format != F::Rtf && !QStandardPaths::findExecutable("unzip").isEmpty()) {
+                QProcess unzip;
+                unzip.start("unzip", {"-p", path, format == F::Odt ? "content.xml" : "EPUB/text/*.xhtml"});
+                assert(unzip.waitForFinished() && unzip.exitCode() == 0);
+                const QString text = QString::fromUtf8(unzip.readAllStandardOutput());
+                assert(text.contains("Заголовок") && text.contains("Second page"));
+            }
+        }
     }
     assert(wordFile.open(QIODevice::ReadOnly));
     const auto beforeFailure = wordFile.readAll();

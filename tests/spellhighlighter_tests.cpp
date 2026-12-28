@@ -9,6 +9,7 @@
 #include <QTextDocument>
 #include <QTextEdit>
 #include <QTextLayout>
+#include <QTemporaryDir>
 #include <cstdio>
 #include <algorithm>
 
@@ -21,6 +22,8 @@ using yagf::ui::SpellHighlighter;
 
 int main(int argc, char **argv)
 {
+    QTemporaryDir personal;
+    qputenv("YAGF_PERSONAL_DICTIONARY", personal.filePath("dictionary.txt").toUtf8());
     QApplication app(argc, argv);
     QTextEdit editor;
     editor.show();
@@ -102,6 +105,20 @@ int main(int argc, char **argv)
     assert(document.toPlainText() == "speling, spelling!");
     assert(editor.textCursor().charFormat().fontWeight() >= QFont::Bold);
     document.undo();
+    assert(document.toPlainText() == "speling, speling!");
+
+    // "Add to dictionary" from the same menu: no longer underlined anywhere
+    QTimer::singleShot(0, &editor, [&] {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        assert(menu);
+        auto *add = menu->findChild<QAction *>("addToDictionary");
+        assert(add && menu->findChild<QAction *>("ignoreAll"));
+        add->trigger();
+        menu->close();
+    });
+    QContextMenuEvent again(QContextMenuEvent::Mouse, point, editor.viewport()->mapToGlobal(point));
+    QApplication::sendEvent(editor.viewport(), &again);
+    assert(underlines().isEmpty() && !spelling.isMisspelled("speling"));
     assert(document.toPlainText() == "speling, speling!");
 
     if (std::ranges::any_of(available, [](const QString &code) { return code.startsWith("de_"); })) {

@@ -8,6 +8,7 @@
 #include "verifiedsampleexporter.h"
 #include "mainwindow.h"
 #include "regionoutline.h"
+#include <QHelpEvent>
 #include <QScopeGuard>
 #include "blockminiaturelist.h"
 #include "projectfile.h"
@@ -762,6 +763,15 @@ MainWindow::MainWindow()
     redoAction->setShortcut(QKeySequence::Redo);
     undoAction->setEnabled(false);
     redoAction->setEnabled(false);
+    editMenu->addSeparator();
+    auto *findAction = editMenu->addAction(tr("Find…"), this, [this] { showFindReplace(false); });
+    findAction->setObjectName(QStringLiteral("findAction"));
+    findAction->setShortcut(QKeySequence::Find);
+    findAction->setStatusTip(tr("Find text on every recognized page"));
+    auto *replaceAction = editMenu->addAction(tr("Find and replace…"), this, [this] { showFindReplace(true); });
+    replaceAction->setObjectName(QStringLiteral("replaceAction"));
+    replaceAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+H")));
+    replaceAction->setStatusTip(tr("Replace text on every recognized page (one step to undo)"));
     auto *toolbar = addToolBar(tr("Document"));
     toolbar->setObjectName(QStringLiteral("mainToolbar"));
     toolbar->setMovable(false);
@@ -1062,6 +1072,14 @@ MainWindow::MainWindow()
     docxExportAction = exportMenu->addAction(tr("Word document (.docx)…"), this, [this] { exportDocument(ExportFormat::Docx); });
     docxExportAction->setObjectName("exportDocxAction");
     docxExportAction->setEnabled(false);
+    otherDocumentsMenu = exportMenu->addMenu(tr("Other documents"));
+    otherDocumentsMenu->setObjectName(QStringLiteral("otherDocumentsMenu"));
+    for (const auto &[label, name, format] : {
+             std::tuple{tr("OpenDocument text (.odt)…"), QStringLiteral("exportOdtAction"), ExportFormat::Odt},
+             std::tuple{tr("Rich text (.rtf)…"), QStringLiteral("exportRtfAction"), ExportFormat::Rtf},
+             std::tuple{tr("E-book (.epub)…"), QStringLiteral("exportEpubAction"), ExportFormat::Epub}})
+        otherDocumentsMenu->addAction(label, this, [this, format] { exportDocument(format); })->setObjectName(name);
+    otherDocumentsMenu->menuAction()->setEnabled(false);
     auto *textMenu = exportMenu->addMenu(tr("Text and HTML"));
     textMenu->addAction(tr("Plain text…"), this, &MainWindow::exportText);
     textMenu->addAction(tr("Layout HTML…"), this, &MainWindow::exportHtml);
@@ -1269,6 +1287,7 @@ MainWindow::MainWindow()
     selectionEditor->setAcceptRichText(true);
     selectionEditor->setMinimumHeight(120);
     spellHighlighter = new SpellHighlighter(selectionEditor);
+    selectionEditor->viewport()->installEventFilter(this);	// tips on uncertain words
     selectionEditor->addAction(teachSymbolAction);
     selectionEditor->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(selectionEditor, &QTextEdit::selectionChanged, this, [this] {
@@ -1373,6 +1392,20 @@ MainWindow::MainWindow()
     const int dictionary = spellLanguage->findData(settings.value(QStringLiteral("spell/language"), QString()).toString());
     spellLanguage->setCurrentIndex(qMax(0, dictionary));
     formatToolbar->addWidget(spellLanguage);
+    uncertainAction = formatToolbar->addAction(tr("Uncertain words"));
+    uncertainAction->setObjectName(QStringLiteral("uncertainAction"));
+    uncertainAction->setCheckable(true);
+    uncertainAction->setChecked(settings.value(QStringLiteral("review/uncertain"), true).toBool());
+    uncertainAction->setToolTip(tr("Mark words recognized with confidence under %1% in the text (and their boxes on the page)")
+                                    .arg(int(kUncertainConfidence)));
+    connect(uncertainAction, &QAction::toggled, this, [this](bool checked) {
+        QSettings(QStringLiteral("YAGF"), QStringLiteral("YAGF Revival")).setValue(QStringLiteral("review/uncertain"), checked);
+        refreshUncertainText();
+    });
+    if (auto *review = findChild<QMenu *>(QStringLiteral("reviewToolsMenu"))) {
+        review->addAction(uncertainAction);
+        review->addAction(spellCheckAction);
+    }
     connect(spellCheckAction, &QAction::toggled, this, [this](bool checked) {
         const QSignalBlocker blocker(selectionEditor);
         spellHighlighter->setEnabled(checked);
@@ -1766,6 +1799,8 @@ MainWindow::MainWindow()
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    if (event->type() == QEvent::ToolTip && selectionEditor && watched == selectionEditor->viewport())
+        return showEditorTip(static_cast<QHelpEvent *>(event)) || QMainWindow::eventFilter(watched, event);
     if (event->type() == QEvent::KeyPress) {
         const auto *widget = qobject_cast<QWidget *>(watched);
         const auto *key = static_cast<QKeyEvent *>(event);
@@ -1857,6 +1892,7 @@ void MainWindow::updatePageControls()
     if (rawOcrOutputAction) rawOcrOutputAction->setEnabled(available);
     if (currentPageExportAction) currentPageExportAction->setEnabled(available && !imagePath.isEmpty());
     if (docxExportAction) docxExportAction->setEnabled(available && std::ranges::any_of(document.pages, processing::hasExportContent));
+    if (otherDocumentsMenu) otherDocumentsMenu->menuAction()->setEnabled(docxExportAction && docxExportAction->isEnabled());
     if (scanExportAction) scanExportAction->setEnabled(available && !imagePath.isEmpty());
     if (cuneiformExportMenu) cuneiformExportMenu->menuAction()->setEnabled(available && !imagePath.isEmpty());
     if (formattedPdfAction) formattedPdfAction->setEnabled(available && document.wordCount() > 0);
@@ -2485,6 +2521,7 @@ void MainWindow::loadImage(const QString &path)
     status->setText(tr("Page ready: %1 × %2 · %3 DPI%4").arg(image.width()).arg(image.height()).arg(dpi)
                     .arg(settings.isIdentity() ? QString() : tr(" · improved")));
     finishVerification();
+    finishFind();
     finishProjectLoading();
 }
 
@@ -3887,6 +3924,7 @@ void MainWindow::updateSelection(const QVector<int> &indices)
     selectionEditor->setReadOnly(indices.isEmpty());
     applyButton->setEnabled(!processor.isBusy() && !exportBusy && !indices.isEmpty());
     selectionLabel->setText(indices.isEmpty() ? tr("Recognized text") : tr("Selected text (%1 items)").arg(indices.size()));
+    selectionLabel->setProperty("baseText", selectionLabel->text());
     QTextCursor cursor(selectionEditor->document());
     cursor.movePosition(QTextCursor::Start);
     const OcrWord *previous = nullptr;
@@ -3920,6 +3958,7 @@ void MainWindow::updateSelection(const QVector<int> &indices)
     }
     selectionEditor->moveCursor(QTextCursor::Start);
     teachSymbolAction->setEnabled(!processor.isBusy() && !exportBusy && !projectLoading && !imagePath.isEmpty() && !indices.isEmpty());
+    refreshUncertainText();
     refreshSpellLanguage();
 }
 

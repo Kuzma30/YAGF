@@ -1,7 +1,12 @@
 -- Preserve the source page boundaries emitted by LatexDocumentExporter.
 function RawBlock(block)
     if block.format == "latex" and block.text == "\\clearpage" then
-        return pandoc.RawBlock("openxml", '<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+        if FORMAT == "docx" then
+            return pandoc.RawBlock("openxml", '<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+        elseif FORMAT == "rtf" then
+            return pandoc.RawBlock("rtf", "\\page ")
+        end
+        return {}	-- OpenDocument (no page break style of its own) and e-books flow on
     end
 end
 

@@ -4,10 +4,12 @@
 #include "regiongeometry.h"
 #include "correctionmemory.h"
 #include "verificationqueue.h"
+#include "textsearch.h"
 
 #include <optional>
 #include "documentprocessor.h"
 #include "cuneiformexporter.h"
+#include "docxexporter.h"
 #include "textguidedanalysis.h"
 #include "exporttypes.h"
 
@@ -48,6 +50,8 @@ class QDropEvent;
 class QKeyEvent;
 class QUrl;
 class QContextMenuEvent;
+class QDialog;
+class QHelpEvent;
 class QComboBox;
 class QProgressDialog;
 class QToolBar;
@@ -178,6 +182,18 @@ private:
     void openExperiments();
     void activateVerification(core::VerificationItem item, int action = 0);
     void finishVerification();
+    // Proofing (mainwindowproofing.cpp): uncertain words marked in the text,
+    // find and replace over the document.
+    static constexpr double kUncertainConfidence = 70;	// below this a word is uncertain
+    static bool isUncertain(const core::OcrWord &word);
+    void refreshUncertainText();
+    bool showEditorTip(QHelpEvent *event);
+    void showFindReplace(bool replace);
+    core::TextSearch currentSearch() const;
+    void findNext(bool forward);
+    void replaceFound();
+    void replaceAll();
+    void finishFind();
     void refreshRenderedPageIfNeeded();
     void configureSpecialists();
     void configureDocumentContext();
@@ -225,10 +241,11 @@ private:
     void exportText();
     void exportHtml();
     void exportJson();
-    enum class ExportFormat : quint8 { Pdf, FormattedPdf, ArchivalPdf, Samples, ScientificBook, LatexDocument, Docx, PlainText, LayoutHtml, Json, ScanImage, ScanPdf, CuneiformPdf, CuneiformDocx, CuneiformLatex };
+    enum class ExportFormat : quint8 { Pdf, FormattedPdf, ArchivalPdf, Samples, ScientificBook, LatexDocument, Docx, Odt, Rtf, Epub, PlainText, LayoutHtml, Json, ScanImage, ScanPdf, CuneiformPdf, CuneiformDocx, CuneiformLatex };
     void exportDocument(ExportFormat format);
     void exportThroughCuneiform(ExportFormat format);
     static std::optional<processing::CuneiformExporter::Format> cuneiformFormat(ExportFormat format);
+    static std::optional<processing::DocxExporter::Format> pandocFormat(ExportFormat format);
     void exportCurrentPage();
     void exportPdf(bool archive, bool formatted = false);
     void convertDjVuToPdf();
@@ -252,6 +269,13 @@ private:
     int verificationAction = 0;
     QComboBox *spellLanguage = nullptr;
     QAction *spellCheckAction = nullptr;
+    QAction *uncertainAction = nullptr;	// mark uncertain words in the text
+    QDialog *findDialog = nullptr;
+    QLineEdit *findEdit = nullptr, *replaceEdit = nullptr;
+    QCheckBox *findCase = nullptr, *findWhole = nullptr;
+    QLabel *findStatus = nullptr;
+    std::optional<core::TextMatch> findTarget;	// to show once its page is ready
+    std::optional<core::TextMatch> lastFound;	// shown in the editor now
     QLabel *selectionLabel;
     QPushButton *applyButton;
     QPushButton *regionOcrButton;
@@ -283,6 +307,7 @@ private:
     QAction *createRegionAction = nullptr;
     QAction *currentPageExportAction = nullptr;
     QAction *docxExportAction = nullptr;
+    QMenu *otherDocumentsMenu = nullptr;	// OpenDocument, RTF and EPUB through Pandoc
     QMenu *cuneiformExportMenu = nullptr;	// Export through Cuneiform (recognized again)
     QAction *scanExportAction = nullptr;
     QAction *pdfAction = nullptr;

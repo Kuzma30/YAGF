@@ -25,6 +25,9 @@ Q_IMPORT_PLUGIN(TiffImagePlugin)
 
 #include <QAction>
 #include <QApplication>
+#include <cstdio>
+#include <QHelpEvent>
+#include <QToolTip>
 #include <QComboBox>
 #include <QCheckBox>
 #include <QDialog>
@@ -381,6 +384,91 @@ static void testScannedPages(const QTemporaryDir &directory)
     window.findChild<QAction *>("rawOcrOutputAction")->setChecked(false);
 }
 
+
+// Uncertain words marked in the text with their confidence, find and replace.
+static void testProofing(const QTemporaryDir &directory)
+{
+    const auto waitUi = [](auto condition) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!condition() && timer.elapsed() < 5000) QApplication::processEvents(QEventLoop::AllEvents, 20);
+        assert(condition());
+    };
+    QImage image(400, 120, QImage::Format_RGB32);
+    image.fill(Qt::white);
+    const QString imagePath = directory.filePath("proofing.png");
+    assert(image.save(imagePath));
+    yagf::core::OcrDocument book;
+    book.sourcePath = imagePath;
+    yagf::core::OcrPage page;
+    page.width = page.sourceWidth = image.width();
+    page.height = page.sourceHeight = image.height();
+    const QStringList words{"The", "quick", "brovn", "fox", "jumps", "over", "a", "fox"};
+    for (int i = 0; i < words.size(); ++i)
+        page.words.append({1, 1, 1, 1 + i / 4, QRect(10 + (i % 4) * 90, 10 + (i / 4) * 40, 80, 20), words[i], words[i],
+                           words[i] == "brovn" ? 41.0 : 96.0});
+    book.replacePage(page);
+    const QString path = directory.filePath("proofing.yagf.json");
+    QString error;
+    assert(yagf::core::ProjectFile::save(path, book, &error));
+    yagf::ui::MainWindow window;
+    window.show();
+    window.loadProject(path);
+    auto *editor = window.findChild<QTextEdit *>("recognizedTextEditor");
+    auto *uncertain = window.findChild<QAction *>("uncertainAction");
+    assert(editor && uncertain && uncertain->isChecked());
+    waitUi([&] { return editor->toPlainText().contains("brovn"); });
+    // one uncertain word, marked over its own letters
+    auto marks = editor->extraSelections();
+    assert(marks.size() == 1 && marks[0].cursor.selectedText() == "brovn");
+    assert(window.findChild<QMenu *>("reviewToolsMenu")->actions().contains(uncertain));
+    QTextCursor at(editor->document());
+    at.setPosition(marks[0].cursor.selectionStart() + 2);
+    const QPoint point = editor->cursorRect(at).center();
+    QHelpEvent tip(QEvent::ToolTip, point, editor->viewport()->mapToGlobal(point));
+    QApplication::sendEvent(editor->viewport(), &tip);
+    assert(QToolTip::isVisible() && QToolTip::text().contains("confidence 41%"));
+    uncertain->trigger();
+    assert(editor->extraSelections().isEmpty());
+    uncertain->trigger();
+    assert(editor->extraSelections().size() == 1);
+
+    // find: the word selected in the text
+    window.findChild<QAction *>("findAction")->trigger();
+    auto *dialog = window.findChild<QDialog *>("findReplaceDialog");
+    auto *find = window.findChild<QLineEdit *>("findText");
+    auto *replace = window.findChild<QLineEdit *>("replaceText");
+    auto *status = window.findChild<QLabel *>("findStatus");
+    assert(dialog && dialog->isVisible() && find && replace && status);
+    find->setText("FOX");
+    dialog->findChild<QPushButton *>("findNext")->click();
+    assert(editor->textCursor().selectedText() == "fox" && editor->textCursor().selectionStart() == editor->toPlainText().indexOf("fox"));
+    dialog->findChild<QPushButton *>("findNext")->click();
+    assert(editor->textCursor().selectionStart() == editor->toPlainText().lastIndexOf("fox"));
+    dialog->findChild<QPushButton *>("findNext")->click();	// round again
+    assert(editor->textCursor().selectionStart() == editor->toPlainText().indexOf("fox"));
+    find->setText("dog");
+    dialog->findChild<QPushButton *>("findNext")->click();
+    assert(status->text().contains("not found"));
+    // a phrase over words, replaced once, then all, in one undo step
+    find->setText("quick brovn");
+    replace->setText("quick brown");
+    dialog->findChild<QPushButton *>("replaceOne")->click();	// finds it first
+    assert(editor->textCursor().selectedText() == "quick brovn");
+    dialog->findChild<QPushButton *>("replaceOne")->click();
+    waitUi([&] { return editor->toPlainText().contains("quick brown"); });
+    find->setText("fox");
+    replace->setText("cat");
+    dialog->findChild<QPushButton *>("replaceAll")->click();
+    assert(status->text().contains("2"));
+    waitUi([&] { return editor->toPlainText() == "The quick brown cat\njumps over a cat"; });
+    QAction *undo = nullptr;
+    for (QAction *action : window.findChildren<QAction *>()) if (action->text() == "Undo") undo = action;
+    undo->trigger();
+    waitUi([&] { return editor->toPlainText() == "The quick brown fox\njumps over a fox"; });
+    dialog->hide();
+}
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
@@ -449,6 +537,7 @@ int main(int argc, char **argv)
     testUnrecognizedProjectSaving(directory);
     if (app.arguments().contains("--unrecognized-save-only")) return 0;
     testScannedPages(directory);
+    testProofing(directory);
     if (app.arguments().contains("--scanned-pages-only")) return 0;
 
     yagf::ui::MainWindow window;
@@ -486,7 +575,7 @@ int main(int argc, char **argv)
         assert(exports && exports->title() == "Export");
         QStringList groups;
         for (auto *entry : exports->actions()) groups.append(entry->text());
-        assert((groups == QStringList{"Scans", "PDF", "Word document (.docx)…", "Text and HTML", "OCR data"}));
+        assert((groups == QStringList{"Scans", "PDF", "Word document (.docx)…", "Other documents", "Text and HTML", "OCR data"}));
         const QString stem = directory.filePath("scan");
         const QString destination = stem + "." + suffixes[i];
         QTimer::singleShot(0, &window, [&] {

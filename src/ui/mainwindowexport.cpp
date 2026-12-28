@@ -183,14 +183,32 @@ void MainWindow::exportJson()
 void MainWindow::exportDocument(ExportFormat format)
 {
     if (processor.isBusy() || exportBusy || projectLoading || document.pages.isEmpty() || !maybeApplyEditor()) return;
-    const auto count = format == ExportFormat::Docx
+    const auto count = pandocFormat(format)
         ? std::ranges::count_if(document.pages, processing::hasExportContent) : document.pages.size();
     if (count < pageCount && QMessageBox::question(this, tr("Unrecognized pages"),
         tr("Export only the recognized pages?"), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
     if (format == ExportFormat::Docx)
         chooseExportPath(tr("Export Word document"), tr("Word document (*.docx)"), "docx", format);
+    else if (format == ExportFormat::Odt)
+        chooseExportPath(tr("Export OpenDocument text"), tr("OpenDocument text (*.odt)"), "odt", format);
+    else if (format == ExportFormat::Rtf)
+        chooseExportPath(tr("Export rich text"), tr("Rich text (*.rtf)"), "rtf", format);
+    else if (format == ExportFormat::Epub)
+        chooseExportPath(tr("Export e-book"), tr("E-book (*.epub)"), "epub", format);
     else
         chooseExportPath(tr("Export LaTeX document"), tr("LaTeX document (*.tex)"), "tex", format);
+}
+
+std::optional<processing::DocxExporter::Format> MainWindow::pandocFormat(ExportFormat format)
+{
+    using F = processing::DocxExporter::Format;
+    switch (format) {
+    case ExportFormat::Docx: return F::Docx;
+    case ExportFormat::Odt: return F::Odt;
+    case ExportFormat::Rtf: return F::Rtf;
+    case ExportFormat::Epub: return F::Epub;
+    default: return std::nullopt;
+    }
 }
 
 std::optional<processing::CuneiformExporter::Format> MainWindow::cuneiformFormat(ExportFormat format)
@@ -236,6 +254,9 @@ void MainWindow::exportCurrentPage()
     const auto *page = document.page(number);
     if (page && processing::hasExportContent(*page)) {
         add(ExportFormat::Docx, tr("Word document (*.docx)"), {"docx"});
+        add(ExportFormat::Odt, tr("OpenDocument text (*.odt)"), {"odt"});
+        add(ExportFormat::Rtf, tr("Rich text (*.rtf)"), {"rtf"});
+        add(ExportFormat::Epub, tr("E-book (*.epub)"), {"epub"});
         add(ExportFormat::PlainText, tr("Plain text (*.txt)"), {"txt"});
         add(ExportFormat::LayoutHtml, tr("Layout HTML (*.html)"), {"html"});
         add(ExportFormat::ScientificBook, tr("Scientific book HTML (*.html)"), {"html"});
@@ -354,7 +375,7 @@ void MainWindow::startExport(const QString &path, ExportFormat format, bool type
         snapshot.pages = page ? QVector<OcrPage>{*page} : QVector<OcrPage>{};
         // Book-level training rules can contain image crops from other pages.
         snapshot.symbolRules.clear();
-    } else if (format == ExportFormat::Docx) {
+    } else if (pandocFormat(format)) {
         snapshot.pages.removeIf([](const auto &page) { return !processing::hasExportContent(page); });
     }
     const auto cancel = exportCancel;
@@ -374,8 +395,8 @@ void MainWindow::startExport(const QString &path, ExportFormat format, bool type
             return processing::CuneiformExporter::write(snapshot, path, *target, *cancel, progress, onlyPage);
         if (format == ExportFormat::LatexDocument)
             return processing::LatexDocumentExporter::write(snapshot,path,*cancel,progress);
-        if (format == ExportFormat::Docx)
-            return processing::DocxExporter::write(snapshot, path, *cancel, progress);
+        if (const auto office = pandocFormat(format))
+            return processing::DocxExporter::write(snapshot, path, *cancel, progress, *office);
         if (format == ExportFormat::PlainText || format == ExportFormat::LayoutHtml || format == ExportFormat::Json) {
             QByteArray data;
             if (format == ExportFormat::PlainText) data = snapshot.plainText().toUtf8();

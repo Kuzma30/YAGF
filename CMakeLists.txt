@@ -49,6 +49,7 @@ add_library(yagf_core STATIC
     src/core/symbolrules.cpp src/core/symbolrules.h
     src/core/ocrbenchmark.cpp src/core/ocrbenchmark.h
     src/core/spellchecker.cpp src/core/spellchecker.h
+    src/core/textsearch.cpp src/core/textsearch.h
     src/core/wordspelling.cpp src/core/wordspelling.h
     src/core/verificationqueue.cpp src/core/verificationqueue.h
     src/core/rendersettings.h src/core/correctionretention.cpp src/core/correctionretention.h
@@ -149,7 +150,7 @@ target_compile_definitions(yagf2-benchmark PRIVATE YAGF_VERSION="${PROJECT_VERSI
 qt_add_executable(yagf2
     src/ui/blockminiaturelist.cpp src/ui/blockminiaturelist.h
     src/ui/verificationcontroller.cpp src/ui/verificationcontroller.h
-    src/ui/mainwindowreview.cpp src/ui/mainwindowexport.cpp src/ui/experimentdialog.cpp src/ui/experimentdialog.h
+    src/ui/mainwindowreview.cpp src/ui/mainwindowexport.cpp src/ui/mainwindowproofing.cpp src/ui/experimentdialog.cpp src/ui/experimentdialog.h
     src/main.cpp src/ui/mainwindow.cpp src/ui/mainwindow.h src/ui/formulaeditor.cpp src/ui/formulaeditor.h
     src/ui/restorationdialog.cpp src/ui/restorationdialog.h
     src/ui/preprocessdialog.cpp src/ui/preprocessdialog.h
@@ -314,6 +315,13 @@ if(BUILD_TESTING)
     add_dependencies(djvu_tests yagf2)
     add_test(NAME djvu_tests COMMAND djvu_tests)
     set_tests_properties(djvu_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" SKIP_RETURN_CODE 77)
+    qt_add_executable(textsearch_tests tests/textsearch_tests.cpp)
+    target_link_libraries(textsearch_tests PRIVATE yagf_core)
+    add_test(NAME textsearch_tests COMMAND textsearch_tests)
+    qt_add_executable(spellchecker_tests tests/spellchecker_tests.cpp)
+    target_link_libraries(spellchecker_tests PRIVATE yagf_core)
+    add_test(NAME spellchecker_tests COMMAND spellchecker_tests)
+    set_tests_properties(spellchecker_tests PROPERTIES SKIP_RETURN_CODE 77)
     qt_add_executable(spellhighlighter_tests tests/spellhighlighter_tests.cpp
         src/ui/spellhighlighter.cpp src/ui/spellhighlighter.h)
     target_link_libraries(spellhighlighter_tests PRIVATE yagf_core Qt6::Widgets)
@@ -340,7 +348,7 @@ if(BUILD_TESTING)
     qt_add_executable(mainwindow_tests tests/mainwindow_tests.cpp
         src/ui/blockminiaturelist.cpp src/ui/blockminiaturelist.h
         src/ui/verificationcontroller.cpp src/ui/verificationcontroller.h
-        src/ui/mainwindowreview.cpp src/ui/mainwindowexport.cpp src/ui/experimentdialog.cpp src/ui/experimentdialog.h
+        src/ui/mainwindowreview.cpp src/ui/mainwindowexport.cpp src/ui/mainwindowproofing.cpp src/ui/experimentdialog.cpp src/ui/experimentdialog.h
         src/ui/mainwindow.cpp src/ui/mainwindow.h src/ui/formulaeditor.cpp src/ui/formulaeditor.h
         src/ui/restorationdialog.cpp src/ui/restorationdialog.h
         src/ui/preprocessdialog.cpp src/ui/preprocessdialog.h

@@ -65,6 +65,22 @@ bool SpellHighlighter::eventFilter(QObject *watched, QEvent *event)
             menu->insertAction(before, empty);
         }
         menu->insertSeparator(before);
+        auto *add = new QAction(tr("Add to dictionary"), menu.get());
+        add->setObjectName(QStringLiteral("addToDictionary"));
+        add->setToolTip(tr("Keep \"%1\" in your personal dictionary (%2)").arg(word, core::SpellChecker::personalDictionaryPath()));
+        menu->insertAction(before, add);
+        connect(add, &QAction::triggered, this, [this, word] {
+            core::SpellChecker::addToPersonalDictionary(word);
+            rehighlight();
+        });
+        auto *ignore = new QAction(tr("Ignore all"), menu.get());
+        ignore->setObjectName(QStringLiteral("ignoreAll"));
+        menu->insertAction(before, ignore);
+        connect(ignore, &QAction::triggered, this, [this, word] {
+            core::SpellChecker::ignoreWord(word);
+            rehighlight();
+        });
+        menu->insertSeparator(before);
         if (!editor->actions().isEmpty()) {
             menu->addSeparator();
             menu->addActions(editor->actions());
