@@ -203,6 +203,10 @@ int main(int argc, char **argv)
     assert(CuneiformEngine::modelLanguage(QStringLiteral("jpn+ukr")) == QStringLiteral("ukr"));
     // French is a Cuneiform language, but not of this installation
     assert(CuneiformEngine::modelLanguage(QStringLiteral("fra")) == QStringLiteral("eng"));
+    // this one reads one language a page
+    assert(!CuneiformEngine::readsSeveralLanguages());
+    assert(CuneiformEngine::modelLanguage(QStringLiteral("ukr+eng")) == QStringLiteral("ukr"));
+    assert(CuneiformEngine::modelLanguage(QStringLiteral("ukr+rus+eng")) == QStringLiteral("ruseng"));
 
     // The TSV parser keeps the unrated word, at confidence -1
     auto parsed = CuneiformEngine::parseTsv(tsv, QSize(200, 100), options(QStringLiteral("ukr")));
@@ -272,6 +276,20 @@ int main(int argc, char **argv)
     qputenv("PATH", QFile::encodeName(finder.path()) + ':' + plainPath);
     assert(CuneiformEngine::findsLanguage());
     assert(CuneiformEngine::modelLanguage(QStringLiteral("auto")) == QStringLiteral("auto"));
+    qputenv("PATH", plainPath);
+    // A cuneiform that reads several languages: -l lists A+B
+    QTemporaryDir several;
+    assert(several.isValid());
+    writeExecutable(several.filePath(QStringLiteral("cuneiform")),
+        "#!/bin/sh\n"
+        "if [ \"$1\" = -l ] && [ $# = 1 ]; then printf 'Supported languages: eng ger rus ukr ruseng.\\n  auto   found by reading\\n  A+B    a page in several languages\\n'; exit 1; fi\n"
+        "exit 2\n");
+    qputenv("PATH", QFile::encodeName(several.path()) + ':' + plainPath);
+    assert(CuneiformEngine::readsSeveralLanguages());
+    assert(CuneiformEngine::modelLanguage(QStringLiteral("uk+en")) == QStringLiteral("ukr+eng"));
+    assert(CuneiformEngine::modelLanguage(QStringLiteral("rus+eng")) == QStringLiteral("ruseng"));
+    assert(CuneiformEngine::modelLanguage(QStringLiteral("ukr+jpn+rus")) == QStringLiteral("ukr+rus"));
+    qputenv("PATH", QFile::encodeName(finder.path()) + ':' + plainPath);
     assert(CuneiformEngine::modelLanguage({}) == QStringLiteral("eng"));
     assert(cuneiformLanguageName(QStringLiteral("auto")) == QStringLiteral("Automatic"));
     {

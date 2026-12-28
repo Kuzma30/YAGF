@@ -114,12 +114,16 @@ QString CuneiformEngine::modelLanguage(const QString &language)
     QStringList codes;
     for (const auto &part : selected.split(QLatin1Char('+'), Qt::SkipEmptyParts))
         codes.append(cuneiformCode(part));
-    // Cuneiform reads one language a page, but Russian with English is one
-    if (codes.contains(QStringLiteral("rus")) && codes.contains(QStringLiteral("eng")))
-        return QStringLiteral("ruseng");
+    QStringList known;
     for (const auto &code : codes)
-        if (knownLanguage(code)) return code;
-    return QStringLiteral("eng");
+        if (knownLanguage(code) && !known.contains(code)) known.append(code);
+    if (known.isEmpty()) return QStringLiteral("eng");
+    // Russian with English is one language of Cuneiform's
+    const bool ruseng = known.contains(QStringLiteral("rus")) && known.contains(QStringLiteral("eng"));
+    if (ruseng && known.size() == 2) return QStringLiteral("ruseng");
+    if (known.size() > 1 && readsSeveralLanguages()) return known.join(QLatin1Char('+'));
+    // an older Cuneiform reads one language a page
+    return ruseng ? QStringLiteral("ruseng") : known.first();
 }
 
 std::expected<core::OcrPage, OcrError> CuneiformEngine::parseTsv(
@@ -156,6 +160,29 @@ bool CuneiformEngine::findsLanguage()
     }
     known.insert(executable, finds);
     return finds;
+}
+
+bool CuneiformEngine::readsSeveralLanguages()
+{
+    static QHash<QString, bool> known;
+    static QMutex mutex;
+    const QString executable = QStandardPaths::findExecutable(QStringLiteral("cuneiform"));
+    if (executable.isEmpty()) return false;
+    QMutexLocker lock(&mutex);
+    auto found = known.constFind(executable);
+    if (found != known.cend()) return *found;
+    QProcess process;
+    process.start(executable, {QStringLiteral("-l")});
+    bool several = false;
+    if (process.waitForFinished(5000)) {
+        static const QRegularExpression line(QStringLiteral("^\\s*A\\+B\\s"), QRegularExpression::MultilineOption);
+        several = line.match(QString::fromUtf8(process.readAllStandardOutput() + process.readAllStandardError())).hasMatch();
+    } else {
+        process.kill();
+        process.waitForFinished();
+    }
+    known.insert(executable, several);
+    return several;
 }
 
 std::expected<QByteArray, OcrError> CuneiformEngine::run(const QImage &image, const OcrOptions &options,

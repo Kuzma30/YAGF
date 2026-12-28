@@ -29,11 +29,15 @@ public:
 
     // The Cuneiform language for a YAGF/Tesseract language setting such as
     // "deu", "uk", "rus+eng" or "auto"; English if none matches. "auto"
-    // stays auto for a cuneiform that finds the language by reading.
+    // stays auto for a cuneiform that finds the language by reading; several
+    // languages stay together ("ukr+eng") for one that reads them so.
     static QString modelLanguage(const QString &language);
     // This cuneiform finds the language by reading (-l auto, cuneiform-ai
     // 1.2 and later): cuneiform -l lists "auto".
     static bool findsLanguage();
+    // This cuneiform reads a page in several languages (-l ukr+eng,
+    // cuneiform-ai after 1.2.0): cuneiform -l lists "A+B".
+    static bool readsSeveralLanguages();
     // Cuneiform's language list knows a code, or (for an unlisted build) it
     // is one of those Cuneiform 1.1 had.
     static bool knownLanguage(const QString &code);

@@ -2872,7 +2872,7 @@ void MainWindow::configureOcrServices()
         const bool cuneiform=selected->provider=="cuneiform";
         if (cuneiform) languageEdit->setText(processing::CuneiformEngine::modelLanguage(selected->language.isEmpty() ? current.language : selected->language));
         languageEdit->setReadOnly(!local && !cuneiform && selected->provider!="paddleocr");
-        languageEdit->setToolTip(local ? tr("Tesseract languages, for example rus+eng.") : cuneiform ? tr("A Cuneiform language, for example ukr, ruseng for Russian and English, or auto to find it by reading.") : tr("Language reported by the selected OCR service."));
+        languageEdit->setToolTip(local ? tr("Tesseract languages, for example rus+eng.") : cuneiform ? tr("A Cuneiform language, for example ukr, ruseng for Russian and English, ukr+eng for several languages, or auto to find it by reading.") : tr("Language reported by the selected OCR service."));
         languagePickerAction->setEnabled(local);
     }
     auto primary=dialog.primaryService().value_or(current);
