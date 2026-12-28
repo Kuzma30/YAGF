@@ -35,24 +35,35 @@ bool MainWindow::isUncertain(const OcrWord &word)
 void MainWindow::refreshUncertainText()
 {
     QList<QTextEdit::ExtraSelection> marks;
+    int uncertainWords = 0;
     if (uncertainAction && uncertainAction->isChecked()) {
         for (auto it = editorWordRanges.cbegin(); it != editorWordRanges.cend(); ++it) {
             if (it.key() < 0 || it.key() >= displayedWords.size() || it.value().second <= 0) continue;
             const OcrWord *word = displayedWords.at(it.key());
             if (!isUncertain(*word)) continue;
-            QTextEdit::ExtraSelection mark;
-            mark.cursor = QTextCursor(selectionEditor->document());
-            mark.cursor.setPosition(it.value().first);
-            mark.cursor.setPosition(it.value().first + it.value().second, QTextCursor::KeepAnchor);
-            mark.format.setBackground(QColor(255, 220, 150));
-            mark.format.setProperty(QTextFormat::UserProperty, word->confidence);
-            marks.append(mark);
+            const auto mark = [&](int from, int length, double confidence, bool letter) {
+                QTextEdit::ExtraSelection m;
+                m.cursor = QTextCursor(selectionEditor->document());
+                m.cursor.setPosition(it.value().first + from);
+                m.cursor.setPosition(it.value().first + from + length, QTextCursor::KeepAnchor);
+                m.format.setBackground(QColor(255, 220, 150));
+                m.format.setProperty(QTextFormat::UserProperty, confidence);
+                m.format.setProperty(QTextFormat::UserProperty + 1, letter);
+                m.format.setProperty(QTextFormat::UserProperty + 2, word->confidence);
+                marks.append(m);
+            };
+            // its unsure letters when the engine rated each (cuneiform --char-confs), else all of it
+            const auto letters = word->uncertainCharacters(kUncertainConfidence);
+            if (letters.isEmpty()) mark(0, it.value().second, word->confidence, false);
+            for (const auto &[at, confidence] : letters)
+                mark(at, at + 1 < word->text.size() && word->text.at(at).isHighSurrogate() ? 2 : 1, confidence, true);
+            ++uncertainWords;
         }
     }
     selectionEditor->setExtraSelections(marks);
     const QString base = selectionLabel->property("baseText").toString();
     if (!base.isEmpty())
-        selectionLabel->setText(marks.isEmpty() ? base : tr("%1 · %n uncertain", nullptr, int(marks.size())).arg(base));
+        selectionLabel->setText(uncertainWords == 0 ? base : tr("%1 · %n uncertain", nullptr, uncertainWords).arg(base));
 }
 
 bool MainWindow::showEditorTip(QHelpEvent *event)
@@ -62,8 +73,14 @@ bool MainWindow::showEditorTip(QHelpEvent *event)
     for (const auto &mark : selectionEditor->extraSelections()) {
         const QVariant confidence = mark.format.property(QTextFormat::UserProperty);
         if (!confidence.isValid() || position < mark.cursor.selectionStart() || position > mark.cursor.selectionEnd()) continue;
-        QString tip = tr("Uncertain recognition: confidence %1%").arg(qRound(confidence.toDouble()));
-        if (spellHighlighter->isMisspelled(mark.cursor.selectedText()))
+        QTextCursor word = mark.cursor;
+        QString tip;
+        if (mark.format.property(QTextFormat::UserProperty + 1).toBool()) {
+            tip = tr("Uncertain letter \"%1\": confidence %2% (the word %3%)").arg(mark.cursor.selectedText())
+                      .arg(qRound(confidence.toDouble())).arg(qRound(mark.format.property(QTextFormat::UserProperty + 2).toDouble()));
+            word.select(QTextCursor::WordUnderCursor);
+        } else tip = tr("Uncertain recognition: confidence %1%").arg(qRound(confidence.toDouble()));
+        if (spellHighlighter->isMisspelled(word.selectedText()))
             tip += '\n' + tr("Not in the spelling dictionary: right-click for replacements.");
         else tip += '\n' + tr("Compare it with the page; Apply correction marks it checked.");
         QToolTip::showText(event->globalPos(), tip, selectionEditor->viewport());

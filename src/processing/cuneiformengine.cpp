@@ -38,25 +38,31 @@ QString cuneiformCode(QString code)
 // Whether this cuneiform straightens and turns pages itself (cuneiform-ai
 // 1.2 and later: --deskew, --orientation): its usage text, printed when it
 // is run without arguments, says so.
-bool turnsPages(const QString &executable)
+// The usage text of this cuneiform, read once.
+QByteArray usageOf(const QString &executable)
 {
-    static QHash<QString, bool> known;
+    static QHash<QString, QByteArray> known;
     static QMutex mutex;
     QMutexLocker lock(&mutex);
     auto found = known.constFind(executable);
     if (found != known.constEnd()) return *found;
     QProcess process;
     process.start(executable, {});
-    bool turns = false;
+    QByteArray usage;
     if (process.waitForFinished(5000))
-        turns = (process.readAllStandardOutput() + process.readAllStandardError()).contains("--deskew");
+        usage = process.readAllStandardOutput() + process.readAllStandardError();
     else {
         process.kill();
         process.waitForFinished();
     }
-    known.insert(executable, turns);
-    return turns;
+    known.insert(executable, usage);
+    return usage;
 }
+
+bool turnsPages(const QString &executable) { return usageOf(executable).contains("--deskew"); }
+
+// Whether it gives each letter's confidence in its TSV (--char-confs, cuneiform-ai 1.2.9).
+bool ratesLetters(const QString &executable) { return usageOf(executable).contains("--char-confs"); }
 
 } // namespace
 
@@ -266,7 +272,10 @@ std::expected<RecognitionResult, OcrError> CuneiformEngine::recognizeResult(
     const QImage &image, const OcrOptions &options, std::stop_token stop)
 {
     if (options.progress) options.progress(QStringLiteral("Reading text with Cuneiform"), 0, 0);
-    auto tsv = run(image, options, QStringLiteral("tsv"), {}, stop);
+    QStringList letters;
+    if (const QString executable = QStandardPaths::findExecutable(QStringLiteral("cuneiform"));
+        !executable.isEmpty() && ratesLetters(executable)) letters << QStringLiteral("--char-confs");
+    auto tsv = run(image, options, QStringLiteral("tsv"), letters, stop);
     structuredOutput["format"] = "tesseract-tsv";
     if (tsv) structuredOutput["tsv"] = QString::fromUtf8(*tsv);
     if (!tsv) return std::unexpected(tsv.error());

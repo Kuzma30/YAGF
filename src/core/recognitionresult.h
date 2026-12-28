@@ -28,6 +28,7 @@ struct TextRegion : RecognitionRegion {
     TextGranularity granularity = TextGranularity::Block;
     QString type = QStringLiteral("text");
     int block = 0, paragraph = 0, line = 0;
+    QVector<qint8> characterConfidence; // one a Unicode character of text (-1 unknown); often empty
 };
 struct FormulaRegion : RecognitionRegion {
     QString latex;

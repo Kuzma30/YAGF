@@ -217,6 +217,8 @@ std::expected<core::OcrPage, OcrError> TesseractEngine::parseTsv(
     page.height = page.sourceHeight = imageSize.height();
     page.engineId = QStringLiteral("tesseract");
     page.language = options.language;
+    // cuneiform --char-confs: a 13th field with each character's confidence
+    const bool characterConfidence = rows.first().trimmed().endsWith(QStringLiteral("\tchar_confs"));
     for (int i = 1; i < rows.size(); ++i) {
         const QStringList fields = rows.at(i).split(QLatin1Char('\t'));
         if (fields.size() < 12 || fields.at(0) != QStringLiteral("5")) continue;
@@ -231,7 +233,15 @@ std::expected<core::OcrPage, OcrError> TesseractEngine::parseTsv(
         const int width = fields.at(8).toInt(&ok[5]);
         const int height = fields.at(9).toInt(&ok[6]);
         word.confidence = fields.at(10).toDouble(&ok[7]);
-        word.originalText = fields.mid(11).join(QLatin1Char('\t')).trimmed();
+        if (characterConfidence && fields.size() >= 13) {
+            word.originalText = fields.mid(11, fields.size() - 12).join(QLatin1Char('\t')).trimmed();
+            for (const auto &value : fields.last().trimmed().split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+                bool number = false;
+                const int c = value.toInt(&number);
+                if (!number || c < -1 || c > 100) { word.characterConfidence.clear(); break; }
+                word.characterConfidence.append(qint8(c));
+            }
+        } else word.originalText = fields.mid(11).join(QLatin1Char('\t')).trimmed();
         word.text = word.originalText;
         bool valid = x >= 0 && y >= 0 && width > 0 && height > 0 &&
             static_cast<qint64>(x) + width <= imageSize.width() &&

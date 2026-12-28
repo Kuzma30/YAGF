@@ -1,4 +1,6 @@
 #include "exportpage.h"
+
+#include <QHash>
 #include "detail/exportcommand.h"
 #include "imageprocessor.h"
 #include "pagesource.h"
@@ -127,6 +129,23 @@ ExportResult writeScanPage(const core::OcrDocument &document, int number, const 
     if (cancelled.load()) return {.status = ExportResult::Status::Cancelled};
     if (!out.commit()) return failure(out.errorString());
     return {.status = ExportResult::Status::Success};
+}
+
+QString exportRegionText(const core::OcrRegion &region, const core::OcrPage &page)
+{
+    QHash<QString, QString> words;
+    for (const auto &word : page.words) words.insert(word.id, word.text);
+    QStringList paragraphs;
+    for (const auto &paragraph : region.paragraphs) {
+        QStringList lines;
+        for (const auto &line : paragraph.lines) {
+            QStringList tokens;
+            for (const auto &id : line.wordIds) tokens.append(words.value(id));
+            lines.append(tokens.join(' '));
+        }
+        paragraphs.append(lines.join('\n'));
+    }
+    return paragraphs.join(QStringLiteral("\n\n"));
 }
 
 } // namespace yagf::processing

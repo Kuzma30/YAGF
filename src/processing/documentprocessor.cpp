@@ -1,5 +1,6 @@
 #include "blockfont.h"
 #include "documentprocessor.h"
+#include "barcodereader.h"
 #include "pagegeometry.h"
 #include "fontestimator.h"
 
@@ -40,6 +41,43 @@ namespace yagf::processing {
 namespace {
 
 bool isTableBlock(const core::ImageRegion &block) { return !block.notText && block.content == QStringLiteral("table"); }
+bool isBarcodeBlock(const core::ImageRegion &block) { return !block.notText && block.content == QStringLiteral("barcode"); }
+
+// Barcode blocks, read with ZBar: the words the page's reading found in
+// them give way to one item a block holding its codes, a line each, which
+// becomes a "barcode" region ('blocks' gets its block number).
+void readBarcodeBlocks(core::OcrPage &page, const QImage &input, const QVector<core::ImageRegion> &barcodes,
+    QPoint offset, QStringList &warnings, QSet<int> &blocks)
+{
+    int block = 0;
+    for (const auto &word : page.words) block = std::max(block, word.block);
+    for (auto area : barcodes) {
+        area.bounds.translate(-offset);
+        const QRect bounds = area.bounds.intersected(input.rect());
+        if (bounds.isEmpty()) continue;
+        const QRegion shape = area.shape().intersected(input.rect());
+        page.words.removeIf([&](const auto &word) { return shape.contains(word.bounds.center()); });
+        auto codes = readBarcodes(input.copy(bounds));
+        if (!codes) { warnings.append(codes.error()); return; }
+        if (codes->isEmpty()) {
+            warnings.append(QStringLiteral("No barcode could be read in a barcode block; a sharper scan or a larger block may help."));
+            continue;
+        }
+        QStringList lines;
+        for (const auto &code : *codes) lines.append(code.text);
+        core::OcrWord word;
+        word.page = page.number;
+        word.block = ++block;
+        word.paragraph = word.line = 1;
+        word.bounds = bounds;
+        word.text = word.originalText = lines.join('\n');
+        word.confidence = 100;	// a code that decodes is checked by its own check digits
+        word.layoutBlock = true;
+        const auto at = std::ranges::find_if(page.words, [&](const auto &w) { return w.bounds.top() > bounds.top(); });
+        page.words.insert(at - page.words.begin(), std::move(word));
+        blocks.insert(block);
+    }
+}
 
 // Table blocks, read by Cuneiform as tables: the words the page's reading
 // found in them give way to one table item a block, which becomes a table
@@ -639,7 +677,12 @@ void DocumentProcessor::startOcrImage(const QString &path, const QImage &image,
         }
         // Table blocks go to Cuneiform's table reader; the page's reading
         // passes over them as over pictures
-        QVector<core::ImageRegion> tableBlocks;
+        QVector<core::ImageRegion> tableBlocks, barcodeBlocks;
+        // barcode blocks: read with ZBar, passed over by the page's reading
+        if (!splitOnly && std::ranges::any_of(blocks, isBarcodeBlock)) {
+            for (auto &block : blocks) if (isBarcodeBlock(block)) { barcodeBlocks.append(block); block.notText = true; }
+            for (auto &block : selected) if (isBarcodeBlock(block)) block.notText = true;
+        }
         if (!splitOnly && std::ranges::any_of(blocks, isTableBlock)) {
             if (!CuneiformEngine::readsTables())
                 result.warnings.append(QStringLiteral("Table blocks need Cuneiform with table cells (cuneiform-ai 1.2 or later, cuneiform -f cells): they were read as text."));
@@ -769,6 +812,16 @@ void DocumentProcessor::startOcrImage(const QString &path, const QImage &image,
                 });
             });
             QHash<int, QJsonArray> tableLayouts;
+            QSet<int> barcodeNumbers;
+            if (!barcodeBlocks.isEmpty()) {
+                for (auto &block : page.imageRegions)
+                    if (std::ranges::any_of(barcodeBlocks, [&](const auto &code) { return code.id == block.id; })) {
+                        block.notText = false;
+                        block.content = QStringLiteral("barcode");
+                    }
+                if (options.progress) options.progress(QStringLiteral("Reading barcodes"), 0, 0);
+                readBarcodeBlocks(page, input, barcodeBlocks, result.offset, result.warnings, barcodeNumbers);
+            }
             if (!tableBlocks.isEmpty()) {
                 for (auto &block : page.imageRegions)
                     if (std::ranges::any_of(tableBlocks, [&](const auto &table) { return table.id == block.id; })) {
@@ -799,6 +852,15 @@ void DocumentProcessor::startOcrImage(const QString &path, const QImage &image,
                 return result;
             }
             page.rebuildHierarchy();
+            if (!barcodeNumbers.isEmpty()) {
+                QHash<QString, int> blockOf;
+                for (const auto &word : page.words) blockOf.insert(word.id, word.block);
+                for (auto &codeRegion : page.regions)
+                    if (!codeRegion.paragraphs.isEmpty() && !codeRegion.paragraphs.first().lines.isEmpty() &&
+                        !codeRegion.paragraphs.first().lines.first().wordIds.isEmpty() &&
+                        barcodeNumbers.contains(blockOf.value(codeRegion.paragraphs.first().lines.first().wordIds.first(), -1)))
+                        codeRegion.type = QStringLiteral("barcode");
+            }
             if (!tableLayouts.isEmpty()) {
                 QHash<QString, int> blockOf;
                 for (const auto &word : page.words) blockOf.insert(word.id, word.block);

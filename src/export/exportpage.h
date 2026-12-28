@@ -13,6 +13,10 @@ namespace yagf::processing {
 // represent them. Include them when exporting the logical document.
 QVector<core::OcrRegion> exportRegions(const core::OcrPage &page);
 
+// A region's text from the page's words: lines joined by newlines,
+// paragraphs by blank lines (a table's rows and tab-separated cells).
+QString exportRegionText(const core::OcrRegion &region, const core::OcrPage &page);
+
 // True when a page has anything an export would write: words, figures or picture blocks.
 bool hasExportContent(const core::OcrPage &page);
 

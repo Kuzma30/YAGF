@@ -114,6 +114,7 @@ target_include_directories(yagf_ocr PUBLIC src/processing)
 
 add_library(yagf_processing STATIC
     src/processing/documentprocessor.cpp src/processing/documentprocessor.h
+    src/processing/barcodereader.cpp src/processing/barcodereader.h
     src/processing/textguidedanalysis.cpp src/processing/textguidedanalysis.h)
 target_link_libraries(yagf_processing PUBLIC yagf_imaging yagf_symbols yagf_ocr Qt6::Concurrent)
 target_include_directories(yagf_processing PUBLIC src/processing)
@@ -122,6 +123,8 @@ target_include_directories(yagf_processing PUBLIC src/processing)
 add_library(yagf_export STATIC
     src/export/ocrtrainingdataset.cpp src/export/ocrtrainingdataset.h
     src/export/docxexporter.cpp src/export/docxexporter.h
+    src/export/tableexporter.cpp src/export/tableexporter.h src/export/fb2exporter.cpp src/export/fb2exporter.h
+    src/export/detail/zipwriter.cpp src/export/detail/zipwriter.h
     src/export/cuneiformexporter.cpp src/export/cuneiformexporter.h
     src/export/latexdocumentexporter.cpp src/export/latexdocumentexporter.h
     src/export/exporttypes.h
@@ -138,6 +141,10 @@ qt_add_resources(yagf_export docx_resources PREFIX "/export" BASE src/export FIL
 target_link_libraries(yagf_export PUBLIC yagf_core Qt6::Gui PRIVATE yagf_imaging yagf_ocr)
 target_include_directories(yagf_export PUBLIC src/export)
 
+# The watched folder: recognition and export together, for the window
+add_library(yagf_hotfolder STATIC src/processing/hotfolder.cpp src/processing/hotfolder.h)
+target_link_libraries(yagf_hotfolder PUBLIC yagf_processing yagf_export Qt6::Concurrent)
+
 # Experiments use immutable document snapshots and existing provider/source APIs.
 add_library(yagf_experiments STATIC src/experiments/experimentrunner.cpp src/experiments/experimentrunner.h)
 target_link_libraries(yagf_experiments PUBLIC yagf_core yagf_ocr yagf_imaging yagf_export)
@@ -150,7 +157,7 @@ target_compile_definitions(yagf2-benchmark PRIVATE YAGF_VERSION="${PROJECT_VERSI
 qt_add_executable(yagf2
     src/ui/blockminiaturelist.cpp src/ui/blockminiaturelist.h
     src/ui/verificationcontroller.cpp src/ui/verificationcontroller.h
-    src/ui/mainwindowreview.cpp src/ui/mainwindowexport.cpp src/ui/mainwindowproofing.cpp src/ui/experimentdialog.cpp src/ui/experimentdialog.h
+    src/ui/mainwindowreview.cpp src/ui/mainwindowexport.cpp src/ui/mainwindowproofing.cpp src/ui/mainwindowhotfolder.cpp src/ui/experimentdialog.cpp src/ui/experimentdialog.h
     src/main.cpp src/ui/mainwindow.cpp src/ui/mainwindow.h src/ui/formulaeditor.cpp src/ui/formulaeditor.h
     src/ui/restorationdialog.cpp src/ui/restorationdialog.h
     src/ui/preprocessdialog.cpp src/ui/preprocessdialog.h
@@ -164,7 +171,7 @@ target_sources(yagf2 PRIVATE src/ui/aireviewdialog.cpp src/ui/aireviewdialog.h)
 target_sources(yagf2 PRIVATE src/ui/spellhighlighter.cpp src/ui/spellhighlighter.h)
 target_sources(yagf2 PRIVATE src/ui/symbolrulesdialog.cpp src/ui/symbolrulesdialog.h)
 target_compile_definitions(yagf2 PRIVATE YAGF_VERSION="${PROJECT_VERSION}")
-target_link_libraries(yagf2 PRIVATE yagf_experiments yagf_core yagf_processing yagf_export yagf_tiff Qt6::Widgets Qt6::Concurrent Qt6::Network)
+target_link_libraries(yagf2 PRIVATE yagf_experiments yagf_core yagf_processing yagf_hotfolder yagf_export yagf_tiff Qt6::Widgets Qt6::Concurrent Qt6::Network)
 
 install(TARGETS yagf2 yagf2-benchmark RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES packaging/io.github.andrei_b.YAGF.desktop
@@ -315,6 +322,11 @@ if(BUILD_TESTING)
     add_dependencies(djvu_tests yagf2)
     add_test(NAME djvu_tests COMMAND djvu_tests)
     set_tests_properties(djvu_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" SKIP_RETURN_CODE 77)
+    qt_add_executable(officeexport_tests tests/officeexport_tests.cpp)
+    target_link_libraries(officeexport_tests PRIVATE yagf_export)
+    target_include_directories(officeexport_tests PRIVATE src/export)
+    add_test(NAME officeexport_tests COMMAND officeexport_tests)
+    set_tests_properties(officeexport_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     qt_add_executable(textsearch_tests tests/textsearch_tests.cpp)
     target_link_libraries(textsearch_tests PRIVATE yagf_core)
     add_test(NAME textsearch_tests COMMAND textsearch_tests)
@@ -348,7 +360,7 @@ if(BUILD_TESTING)
     qt_add_executable(mainwindow_tests tests/mainwindow_tests.cpp
         src/ui/blockminiaturelist.cpp src/ui/blockminiaturelist.h
         src/ui/verificationcontroller.cpp src/ui/verificationcontroller.h
-        src/ui/mainwindowreview.cpp src/ui/mainwindowexport.cpp src/ui/mainwindowproofing.cpp src/ui/experimentdialog.cpp src/ui/experimentdialog.h
+        src/ui/mainwindowreview.cpp src/ui/mainwindowexport.cpp src/ui/mainwindowproofing.cpp src/ui/mainwindowhotfolder.cpp src/ui/experimentdialog.cpp src/ui/experimentdialog.h
         src/ui/mainwindow.cpp src/ui/mainwindow.h src/ui/formulaeditor.cpp src/ui/formulaeditor.h
         src/ui/restorationdialog.cpp src/ui/restorationdialog.h
         src/ui/preprocessdialog.cpp src/ui/preprocessdialog.h
@@ -361,7 +373,7 @@ if(BUILD_TESTING)
     target_sources(mainwindow_tests PRIVATE src/ui/aireviewdialog.cpp src/ui/aireviewdialog.h)
     target_sources(mainwindow_tests PRIVATE src/ui/spellhighlighter.cpp src/ui/spellhighlighter.h)
     target_sources(mainwindow_tests PRIVATE src/ui/symbolrulesdialog.cpp src/ui/symbolrulesdialog.h)
-    target_link_libraries(mainwindow_tests PRIVATE yagf_experiments yagf_processing yagf_export yagf_tiff TIFF::TIFF Qt6::Widgets Qt6::Concurrent Qt6::Network Qt6::Test)
+    target_link_libraries(mainwindow_tests PRIVATE yagf_experiments yagf_processing yagf_hotfolder yagf_export yagf_tiff TIFF::TIFF Qt6::Widgets Qt6::Concurrent Qt6::Network Qt6::Test)
     target_include_directories(mainwindow_tests PRIVATE src/ui)
     add_test(NAME mainwindow_tests COMMAND mainwindow_tests)
     set_tests_properties(mainwindow_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -406,6 +418,15 @@ if(BUILD_TESTING)
     target_link_libraries(cuneiformengine_tests PRIVATE yagf_processing Qt6::Gui)
     add_test(NAME cuneiformengine_tests COMMAND cuneiformengine_tests)
     set_tests_properties(cuneiformengine_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 40)
+    qt_add_executable(barcodeblocks_tests tests/barcodeblocks_tests.cpp)
+    target_link_libraries(barcodeblocks_tests PRIVATE yagf_processing)
+    target_compile_definitions(barcodeblocks_tests PRIVATE YAGF_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    add_test(NAME barcodeblocks_tests COMMAND barcodeblocks_tests)
+    set_tests_properties(barcodeblocks_tests PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+    qt_add_executable(hotfolder_tests tests/hotfolder_tests.cpp)
+    target_link_libraries(hotfolder_tests PRIVATE yagf_hotfolder)
+    add_test(NAME hotfolder_tests COMMAND hotfolder_tests)
+    set_tests_properties(hotfolder_tests PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     qt_add_executable(tableblocks_tests tests/tableblocks_tests.cpp)
     target_link_libraries(tableblocks_tests PRIVATE yagf_processing)
     add_test(NAME tableblocks_tests COMMAND tableblocks_tests)

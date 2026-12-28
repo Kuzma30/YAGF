@@ -8,6 +8,7 @@
 
 #include <optional>
 #include "documentprocessor.h"
+#include "hotfolder.h"
 #include "cuneiformexporter.h"
 #include "docxexporter.h"
 #include "textguidedanalysis.h"
@@ -172,12 +173,19 @@ private:
     QAction *refineFormulaAction = nullptr;
     void configureOcrEngine();
     void configureOcrServices();
+    // Tools > Watched folder: new files in a folder recognized and exported (mainwindowhotfolder.cpp)
+    void configureHotFolder();
+    void startHotFolder(const processing::HotFolder::Settings &settings, bool quiet);
+    void resumeHotFolder();
     void updateComparisonEngines();
     void updatePageLayoutService();
     void reviewOcrReadings();
     QVector<processing::OcrService> ocrServices;
     QString layoutSessionToken;
     QAction *ocrServicesAction=nullptr,*ocrReadingsAction=nullptr;
+    QAction *hotFolderAction = nullptr;
+    std::unique_ptr<processing::HotFolder> hotFolder;
+    QStringList hotFolderLog;	// the last files, newest last
     void configureRendering();
     void openExperiments();
     void activateVerification(core::VerificationItem item, int action = 0);
@@ -241,7 +249,7 @@ private:
     void exportText();
     void exportHtml();
     void exportJson();
-    enum class ExportFormat : quint8 { Pdf, FormattedPdf, ArchivalPdf, Samples, ScientificBook, LatexDocument, Docx, Odt, Rtf, Epub, PlainText, LayoutHtml, Json, ScanImage, ScanPdf, CuneiformPdf, CuneiformDocx, CuneiformLatex };
+    enum class ExportFormat : quint8 { Pdf, FormattedPdf, ArchivalPdf, Samples, ScientificBook, LatexDocument, Docx, Odt, Rtf, Epub, Fb2, Xlsx, Csv, PlainText, LayoutHtml, Json, ScanImage, ScanPdf, CuneiformPdf, CuneiformDocx, CuneiformLatex };
     void exportDocument(ExportFormat format);
     void exportThroughCuneiform(ExportFormat format);
     static std::optional<processing::CuneiformExporter::Format> cuneiformFormat(ExportFormat format);
@@ -307,7 +315,7 @@ private:
     QAction *createRegionAction = nullptr;
     QAction *currentPageExportAction = nullptr;
     QAction *docxExportAction = nullptr;
-    QMenu *otherDocumentsMenu = nullptr;	// OpenDocument, RTF and EPUB through Pandoc
+    QMenu *otherDocumentsMenu = nullptr;	// OpenDocument, RTF and EPUB through Pandoc; FictionBook; tables as spreadsheets
     QMenu *cuneiformExportMenu = nullptr;	// Export through Cuneiform (recognized again)
     QAction *scanExportAction = nullptr;
     QAction *pdfAction = nullptr;

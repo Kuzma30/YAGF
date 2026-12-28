@@ -26,11 +26,14 @@ approve corrections before exporting your document.
   typeset formulas in formatted PDFs.
 - **Source-linked editing and review.** Select words or blocks directly on the
   scan, check spelling with Hunspell (several languages at once, a personal
-  dictionary), see uncertain words marked in the text, find and replace over
-  the document, work through a verification queue, and undo edits.
+  dictionary), see uncertain words (with Cuneiform, uncertain letters) marked
+  in the text, find and replace over the document, work through a
+  verification queue, and undo edits.
   Reviewed corrections survive recognition reruns when safely matched.
 - **Page preparation and batch OCR.** Rotate, deskew, improve contrast, restore
   damaged scans, edit regions, and recognize individual blocks or entire books.
+  Read barcode blocks (ZBar), and let a watched folder recognize and export
+  new files on its own.
   Saved coordinate transforms preserve text and corrections as geometry changes.
   Import images, PDFs, DjVu files, multi-page TIFF files (a page each), scanner pages, and clipboard images.
   Photographed pages: **Improve page quality → Clean up photo** finds the page
@@ -41,7 +44,7 @@ approve corrections before exporting your document.
   profiles from reviewed examples, and compare pipelines using CER/WER and timing
   measurements in the experiments window or `yagf2-benchmark` CLI.
 - **Document export.** Export the current page or a whole document. Produce editable Word
-  documents (.docx), OpenDocument text, RTF and EPUB e-books with Pandoc, searchable or formatted PDFs, HTML, plain text,
+  documents (.docx), OpenDocument text, RTF and EPUB e-books with Pandoc, FB2 e-books, tables as XLSX or CSV, searchable or formatted PDFs, HTML, plain text,
   structured JSON, LaTeX documents, and portable projects. Optional host tools
   provide DjVu conversion and PDF/A export.
 

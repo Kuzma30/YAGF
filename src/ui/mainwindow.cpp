@@ -225,6 +225,7 @@ QString contentLabel(const QString &content)
     if (content == "math") return QObject::tr("Math");
     if (content == "mixed") return QObject::tr("Text + math");
     if (content == "table") return QObject::tr("Table");
+    if (content == "barcode") return QObject::tr("Barcode");
     return QObject::tr("Use page engine");
 }
 
@@ -712,6 +713,11 @@ MainWindow::MainWindow()
     toolsMenu->setObjectName("toolsMenu");
     ocrServicesAction=toolsMenu->addAction(tr("Recognition settings…"),this,&MainWindow::configureOcrServices);
     ocrServicesAction->setObjectName("ocrServicesAction");
+    hotFolderAction = toolsMenu->addAction(tr("Watched folder…"), this, &MainWindow::configureHotFolder);
+    hotFolderAction->setObjectName(QStringLiteral("hotFolderAction"));
+    hotFolderAction->setCheckable(true);
+    hotFolderAction->setToolTip(tr("Recognize every scan or PDF that lands in a folder and export it, while you work"));
+    QTimer::singleShot(0, this, &MainWindow::resumeHotFolder);
     toolsMenu->addSeparator();
     auto *recognitionToolsMenu = toolsMenu->addMenu(tr("&Recognition"));
     recognitionToolsMenu->setObjectName("recognitionToolsMenu");
@@ -1077,7 +1083,13 @@ MainWindow::MainWindow()
     for (const auto &[label, name, format] : {
              std::tuple{tr("OpenDocument text (.odt)…"), QStringLiteral("exportOdtAction"), ExportFormat::Odt},
              std::tuple{tr("Rich text (.rtf)…"), QStringLiteral("exportRtfAction"), ExportFormat::Rtf},
-             std::tuple{tr("E-book (.epub)…"), QStringLiteral("exportEpubAction"), ExportFormat::Epub}})
+             std::tuple{tr("E-book (.epub)…"), QStringLiteral("exportEpubAction"), ExportFormat::Epub},
+             std::tuple{tr("FictionBook (.fb2)…"), QStringLiteral("exportFb2Action"), ExportFormat::Fb2}})
+        otherDocumentsMenu->addAction(label, this, [this, format] { exportDocument(format); })->setObjectName(name);
+    otherDocumentsMenu->addSeparator();
+    for (const auto &[label, name, format] : {
+             std::tuple{tr("Tables as a spreadsheet (.xlsx)…"), QStringLiteral("exportXlsxAction"), ExportFormat::Xlsx},
+             std::tuple{tr("Tables as CSV…"), QStringLiteral("exportCsvAction"), ExportFormat::Csv}})
         otherDocumentsMenu->addAction(label, this, [this, format] { exportDocument(format); })->setObjectName(name);
     otherDocumentsMenu->menuAction()->setEnabled(false);
     auto *textMenu = exportMenu->addMenu(tr("Text and HTML"));
@@ -3397,7 +3409,8 @@ void MainWindow::refreshImageRegionSelection(bool updateWords)
         const bool notText = page->imageRegions[i].notText;
         const auto &kind = page->imageRegions[i].content;
         QColor color = kind == "picture" ? QColor(174, 109, 46) : notText ? QColor(110, 110, 110) : kind == "math" ? QColor(49, 93, 172) :
-            kind == "mixed" ? QColor(127, 72, 153) : kind == "table" ? QColor(0, 128, 128) : QColor(25, 135, 55);
+            kind == "mixed" ? QColor(127, 72, 153) : kind == "table" ? QColor(0, 128, 128) :
+            kind == "barcode" ? QColor(150, 40, 110) : QColor(25, 135, 55);
         if (active) color = QColor(210, 65, 25);
         imageRegionBoxes[i]->setPen(QPen(color, active ? 3 : 2, notText ? Qt::DashLine : Qt::SolidLine));
         color.setAlpha(active ? 45 : 30);
@@ -3789,7 +3802,7 @@ void MainWindow::showBlockContextMenu(int index, const QPoint &globalPosition)
             setBlockLanguage(index, code, false);
     });
     auto *contents = menu.addMenu(tr("Block content"));
-    for (const auto &kind : QStringList{"", "text", "math", "mixed", "table", "picture"}) {
+    for (const auto &kind : QStringList{"", "text", "math", "mixed", "table", "barcode", "picture"}) {
         auto *action = contents->addAction(contentLabel(kind));
         action->setCheckable(true);
         action->setChecked(region.content == kind && (kind == "picture" || !region.notText));

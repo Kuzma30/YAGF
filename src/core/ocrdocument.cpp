@@ -78,6 +78,11 @@ QJsonObject wordJson(const OcrWord &word)
             {"source_tokens", QJsonArray::fromStringList(a.sourceTokens)}, {"formula", a.formula},{"history_ids",QJsonArray::fromStringList(a.historyIds)}});
     }
     if (!word.symbolShape.isEmpty()) result.insert("symbol_shape", QString::fromLatin1(word.symbolShape.toHex()));
+    if (!word.characterConfidence.isEmpty()) {
+        QJsonArray confidences;
+        for (qint8 c : word.characterConfidence) confidences.append(int(c));
+        result.insert("character_confidence", confidences);
+    }
     if (word.layoutBlock) result.insert("layout_block", true);
     if (word.geometryInferred) result.insert("geometry_inferred", true);
     return result;
@@ -131,6 +136,15 @@ bool parseWord(const QJsonObject &json, int pageNumber, int width, int height, O
     word->originalText = json.value(QStringLiteral("original_text")).toString();
     word->text = json.value(QStringLiteral("text")).toString();
     word->confidence = json.value(QStringLiteral("confidence")).toDouble();
+    if (json.contains(QStringLiteral("character_confidence"))) {
+        const QJsonValue confidences = json.value(QStringLiteral("character_confidence"));
+        if (!confidences.isArray() || confidences.toArray().size() > 4096) return false;
+        for (const auto &value : confidences.toArray()) {
+            const int c = value.toInt(-2);
+            if (!value.isDouble() || c < -1 || c > 100) return false;
+            word->characterConfidence.append(qint8(c));
+        }
+    }
     word->reviewed = json.value(QStringLiteral("reviewed")).toBool();
     word->id = json.value(QStringLiteral("id")).toString();
     if (json.contains(QStringLiteral("source_word_ids"))) {
@@ -792,7 +806,7 @@ bool OcrDocument::fromJson(const QJsonObject &json, OcrDocument *result, QString
                 region.autoDetected = item.value("auto_detected").toBool();
                 region.content = item.value("content").toString();
                 if (item.contains("content") && (!item.value("content").isString() ||
-                    !(region.content.isEmpty() || region.content == "text" || region.content == "math" || region.content == "mixed" || region.content == "picture" || region.content == "table")))
+                    !(region.content.isEmpty() || region.content == "text" || region.content == "math" || region.content == "mixed" || region.content == "picture" || region.content == "table" || region.content == "barcode")))
                     return fail(QStringLiteral("Invalid image region content."));
                 region.detectedLabel = item.value("detected_label").toString();
                 region.detectionScore = item.value("detection_score").toDouble(-1);
@@ -881,3 +895,19 @@ bool OcrDocument::fromJson(const QJsonObject &json, OcrDocument *result, QString
 }
 
 } // namespace yagf::core
+
+namespace yagf::core {
+QVector<QPair<int, int>> OcrWord::uncertainCharacters(double threshold) const
+{
+    QVector<QPair<int, int>> found;
+    if (characterConfidence.isEmpty() || text != originalText) return found;
+    int k = 0;
+    for (int i = 0; i < text.size(); ++i) {
+        if (text.at(i).isLowSurrogate()) continue;	// the second half of a character
+        if (k >= characterConfidence.size()) return {};	// they do not match
+        const int c = characterConfidence.at(k++);
+        if (c >= 0 && c < threshold) found.append({i, c});
+    }
+    return k == characterConfidence.size() ? found : QVector<QPair<int, int>>{};
+}
+}

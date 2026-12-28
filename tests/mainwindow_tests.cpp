@@ -406,7 +406,8 @@ static void testProofing(const QTemporaryDir &directory)
     const QStringList words{"The", "quick", "brovn", "fox", "jumps", "over", "a", "fox"};
     for (int i = 0; i < words.size(); ++i)
         page.words.append({1, 1, 1, 1 + i / 4, QRect(10 + (i % 4) * 90, 10 + (i / 4) * 40, 80, 20), words[i], words[i],
-                           words[i] == "brovn" ? 41.0 : 96.0});
+                           words[i] == "brovn" ? 41.0 : words[i] == "jumps" ? 30.0 : 96.0});
+    page.words[4].characterConfidence = {97, 30, 96, 98, 99};	// "jumps": its "u" unsure
     book.replacePage(page);
     const QString path = directory.filePath("proofing.yagf.json");
     QString error;
@@ -420,7 +421,17 @@ static void testProofing(const QTemporaryDir &directory)
     waitUi([&] { return editor->toPlainText().contains("brovn"); });
     // one uncertain word, marked over its own letters
     auto marks = editor->extraSelections();
-    assert(marks.size() == 1 && marks[0].cursor.selectedText() == "brovn");
+    std::sort(marks.begin(), marks.end(), [](const auto &a, const auto &b) { return a.cursor.selectionStart() < b.cursor.selectionStart(); });
+    // a word the engine rated as a whole, and the one unsure letter of another
+    assert(marks.size() == 2 && marks[0].cursor.selectedText() == "brovn" && marks[1].cursor.selectedText() == "u");
+    {
+        QTextCursor letter(editor->document());
+        letter.setPosition(marks[1].cursor.selectionStart());
+        const QPoint where = editor->cursorRect(letter).center() + QPoint(2, 0);
+        QHelpEvent letterTip(QEvent::ToolTip, where, editor->viewport()->mapToGlobal(where));
+        QApplication::sendEvent(editor->viewport(), &letterTip);
+        assert(QToolTip::isVisible() && QToolTip::text().contains("Uncertain letter \"u\": confidence 30% (the word 30%)"));
+    }
     assert(window.findChild<QMenu *>("reviewToolsMenu")->actions().contains(uncertain));
     QTextCursor at(editor->document());
     at.setPosition(marks[0].cursor.selectionStart() + 2);
@@ -431,7 +442,7 @@ static void testProofing(const QTemporaryDir &directory)
     uncertain->trigger();
     assert(editor->extraSelections().isEmpty());
     uncertain->trigger();
-    assert(editor->extraSelections().size() == 1);
+    assert(editor->extraSelections().size() == 2);
 
     // find: the word selected in the text
     window.findChild<QAction *>("findAction")->trigger();
@@ -467,6 +478,64 @@ static void testProofing(const QTemporaryDir &directory)
     undo->trigger();
     waitUi([&] { return editor->toPlainText() == "The quick brown fox\njumps over a fox"; });
     dialog->hide();
+}
+
+// The office exports in the menu; the watched folder: started from its
+// dialog, remembered, resumed in a new window, stopped from the dialog
+static void testHotFolder(const QTemporaryDir &directory)
+{
+    const auto waitUi = [](auto condition) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!condition() && timer.elapsed() < 5000) QApplication::processEvents(QEventLoop::AllEvents, 20);
+        assert(condition());
+    };
+    const QString input = directory.filePath("watched-in"), output = directory.filePath("watched-out");
+    assert(QDir().mkpath(input));
+    {
+        yagf::ui::MainWindow window;
+        for (const char *name : {"exportFb2Action", "exportXlsxAction", "exportCsvAction"})
+            assert(window.findChild<QAction *>(name));
+        auto *action = window.findChild<QAction *>("hotFolderAction");
+        assert(action && !action->isChecked());
+        // fill the dialog in and start
+        QTimer::singleShot(0, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            assert(dialog && dialog->objectName() == "hotFolderDialog");
+            dialog->findChild<QLineEdit *>("hotFolderInput")->setText(input);
+            dialog->findChild<QLineEdit *>("hotFolderOutput")->setText(output);
+            dialog->findChild<QLineEdit *>("hotFolderLanguage")->setText("ukr+eng");
+            dialog->findChild<QCheckBox *>("hotFolderFormat_fb2")->setChecked(true);
+            auto *toggle = dialog->findChild<QPushButton *>("hotFolderToggle");
+            assert(toggle->text() == "Start watching");
+            toggle->click();
+            assert(toggle->text() == "Stop watching");
+            dialog->reject();
+        });
+        action->trigger();
+        assert(action->isChecked() && QDir(output).exists());
+    }
+    QSettings stored("YAGF", "YAGF Revival");
+    assert(stored.value("hotfolder/enabled").toBool() && stored.value("hotfolder/language").toString() == "ukr+eng");
+    assert(stored.value("hotfolder/formats").toStringList() == QStringList({"txt", "fb2"}));
+    {
+        // resumed in a new window; stopped from the dialog
+        yagf::ui::MainWindow window;
+        auto *action = window.findChild<QAction *>("hotFolderAction");
+        waitUi([&] { return action->isChecked(); });
+        QTimer::singleShot(0, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            assert(dialog && dialog->findChild<QLineEdit *>("hotFolderInput")->text() == input);
+            auto *toggle = dialog->findChild<QPushButton *>("hotFolderToggle");
+            assert(toggle->text() == "Stop watching");
+            toggle->click();
+            assert(toggle->text() == "Start watching");
+            dialog->reject();
+        });
+        action->trigger();
+        assert(!action->isChecked());
+    }
+    assert(!QSettings("YAGF", "YAGF Revival").value("hotfolder/enabled").toBool());
 }
 
 int main(int argc, char **argv)
@@ -538,6 +607,7 @@ int main(int argc, char **argv)
     if (app.arguments().contains("--unrecognized-save-only")) return 0;
     testScannedPages(directory);
     testProofing(directory);
+    testHotFolder(directory);
     if (app.arguments().contains("--scanned-pages-only")) return 0;
 
     yagf::ui::MainWindow window;

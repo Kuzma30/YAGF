@@ -214,6 +214,18 @@ int main(int argc, char **argv)
     assert(parsed->engineId == QStringLiteral("cuneiform"));
     assert(parsed->words[0].text == QStringLiteral("Привіт") && parsed->words[0].bounds == QRect(10, 20, 50, 12));
     assert(parsed->words[1].confidence < 0);
+    // --char-confs: each letter's confidence, in a 13th field kept out of the text
+    const QByteArray rated = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\tchar_confs\n"
+        "5\t1\t1\t1\t1\t1\t10\t20\t50\t12\t31\tПривіт\t95,90,31,99,99,99\n"
+        "5\t1\t1\t1\t1\t2\t70\t20\t40\t12\t-1\tсвіте\t\n";
+    parsed = CuneiformEngine::parseTsv(rated, QSize(200, 100), options(QStringLiteral("ukr")));
+    assert(parsed && parsed->words.size() == 2 && parsed->words[0].text == QStringLiteral("Привіт"));
+    assert(parsed->words[0].characterConfidence == (QVector<qint8>{95, 90, 31, 99, 99, 99}));
+    assert(parsed->words[0].uncertainCharacters(70) == (QVector<QPair<int, int>>{{2, 31}}));
+    assert(parsed->words[1].text == QStringLiteral("світе") && parsed->words[1].characterConfidence.isEmpty());
+    auto edited = parsed->words[0];
+    edited.text = QStringLiteral("Привітт");	// corrected: the letters no longer say
+    assert(edited.uncertainCharacters(70).isEmpty());
     assert(!CuneiformEngine::parseTsv({}, QSize(200, 100), options(QStringLiteral("eng"))));
     const auto old = CuneiformEngine::parseTsv("Привіт світе\n", QSize(200, 100), options(QStringLiteral("eng")));
     assert(!old && old.error().message.contains(QStringLiteral("tsv format")));

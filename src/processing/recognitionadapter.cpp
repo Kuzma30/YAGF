@@ -58,7 +58,9 @@ std::expected<OcrPage, QString> recognitionToPage(const RecognitionResult &resul
             if (!parentLines.contains(lineId)) parentLines.insert(lineId, parentLines.size()+1);
             line = parentLines[lineId];
         }
+        const auto before = items.size();
         add(r, r.text, r.granularity != TextGranularity::Word, type, block, paragraph, line);
+        if (items.size() > before) items.last().word.characterConfidence = r.characterConfidence;
     }
     for (const auto &r : result.formulas) add(r, r.display ? r.latex : "\\("+r.latex+"\\)", true, "equation");
     for (const auto &r : result.tables) {
@@ -118,6 +120,7 @@ RecognitionResult recognitionFromPage(const OcrPage &page) {
             TextRegion text; static_cast<RecognitionRegion &>(text) = base; text.text = word.text;
             text.block = word.block; text.paragraph = word.paragraph; text.line = word.line; text.type = region.type;
             text.granularity = word.layoutBlock ? TextGranularity::Block : TextGranularity::Word;
+            if (word.text == word.originalText) text.characterConfidence = word.characterConfidence;
             result.text.append(text);
         }
     }

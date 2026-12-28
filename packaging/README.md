@@ -76,10 +76,11 @@ even when a different version of the file exists in the working tree.
 | Live formula previews and typeset PDF formulas | `texlive-latex-base`, `texlive-fonts-recommended` |
 | Cyrillic text and formulas | `texlive-lang-cyrillic`, `cm-super-minimal` |
 | Compile exported LaTeX documents, including tables | Also `texlive-latex-recommended`, `texlive-latex-extra` |
-| Spelling suggestions | `libenchant-2-2` and dictionaries such as `hunspell-en-us`, `hunspell-ru` |
+| Spelling suggestions | `libhunspell-1.7-0` (or `libenchant-2-2`) and dictionaries such as `hunspell-en-us`, `hunspell-uk`, `hunspell-ru` |
 | Scanner import | `sane-utils`; network AirScan discovery also uses `sane-airscan` |
 | DjVu import and conversion | `djvulibre-bin` |
-| Editable Word document (.docx) export | `pandoc` |
+| Editable Word document (.docx), ODT, RTF and EPUB export | `pandoc` |
+| Barcode blocks | `libzbar0` |
 | Archival PDF/A export | `ocrmypdf` |
 
 For local OCR and PDF processing on Ubuntu:

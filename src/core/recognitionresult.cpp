@@ -46,7 +46,13 @@ QJsonObject recognitionResultJson(const RecognitionResult &result) {
     for (const auto &region : result.text) {
         auto value = regionJson(region); value["text"] = region.text;
         value["granularity"] = granularities.value(static_cast<int>(region.granularity)); value["type"] = region.type;
-        value["block"] = region.block; value["paragraph"] = region.paragraph; value["line"] = region.line; text.append(value);
+        value["block"] = region.block; value["paragraph"] = region.paragraph; value["line"] = region.line;
+        if (!region.characterConfidence.isEmpty()) {
+            QJsonArray confidences;
+            for (qint8 c : region.characterConfidence) confidences.append(int(c));
+            value["character_confidence"] = confidences;
+        }
+        text.append(value);
     }
     for (const auto &region : result.formulas) {
         auto value = regionJson(region); value["latex"] = region.latex; value["display"] = region.display; formulas.append(value);
@@ -135,7 +141,16 @@ std::expected<RecognitionResult, QString> readRecognitionResult(const QJsonObjec
                 TextRegion r; int granularity = granularities.indexOf(value["granularity"].toString());
                 if (!readRegion(value, r) || !value["text"].isString() || !value["type"].isString() || granularity < 0 ||
                     !integer(value["block"], r.block) || !integer(value["paragraph"], r.paragraph) || !integer(value["line"], r.line)) return fail();
-                r.text = value["text"].toString(); r.type = value["type"].toString(); r.granularity = TextGranularity(granularity); result.text.append(r);
+                r.text = value["text"].toString(); r.type = value["type"].toString(); r.granularity = TextGranularity(granularity);
+                if (value.contains("character_confidence")) {
+                    if (!value["character_confidence"].isArray() || value["character_confidence"].toArray().size() > 4096) return fail();
+                    for (const auto &c : value["character_confidence"].toArray()) {
+                        const int number = c.toInt(-2);
+                        if (!c.isDouble() || number < -1 || number > 100) return fail();
+                        r.characterConfidence.append(qint8(number));
+                    }
+                }
+                result.text.append(r);
             } else if (QString(key) == "formulas") {
                 FormulaRegion r; if (!readRegion(value, r) || !value["latex"].isString() || !value["display"].isBool()) return fail();
                 r.latex = value["latex"].toString(); r.display = value["display"].toBool(); result.formulas.append(r);

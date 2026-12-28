@@ -5,6 +5,8 @@
 #include "scientificbookexporter.h"
 #include "latexdocumentexporter.h"
 #include "docxexporter.h"
+#include "fb2exporter.h"
+#include "tableexporter.h"
 #include "cuneiformexporter.h"
 #include "verifiedsampleexporter.h"
 #include "mainwindow.h"
@@ -183,7 +185,19 @@ void MainWindow::exportJson()
 void MainWindow::exportDocument(ExportFormat format)
 {
     if (processor.isBusy() || exportBusy || projectLoading || document.pages.isEmpty() || !maybeApplyEditor()) return;
-    const auto count = pandocFormat(format)
+    if ((format == ExportFormat::Xlsx || format == ExportFormat::Csv) && processing::documentTables(document).isEmpty()) {
+        showError(tr("The document has no tables. Mark a block as a table (Block content > Table) and recognize the page, or let page layout find them."));
+        return;
+    }
+    if (format == ExportFormat::Xlsx) {
+        chooseExportPath(tr("Export tables as a spreadsheet"), tr("Excel workbook (*.xlsx)"), "xlsx", format);
+        return;
+    }
+    if (format == ExportFormat::Csv) {
+        chooseExportPath(tr("Export tables as CSV"), tr("CSV (*.csv)"), "csv", format);
+        return;
+    }
+    const auto count = pandocFormat(format) || format == ExportFormat::Fb2
         ? std::ranges::count_if(document.pages, processing::hasExportContent) : document.pages.size();
     if (count < pageCount && QMessageBox::question(this, tr("Unrecognized pages"),
         tr("Export only the recognized pages?"), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
@@ -195,6 +209,8 @@ void MainWindow::exportDocument(ExportFormat format)
         chooseExportPath(tr("Export rich text"), tr("Rich text (*.rtf)"), "rtf", format);
     else if (format == ExportFormat::Epub)
         chooseExportPath(tr("Export e-book"), tr("E-book (*.epub)"), "epub", format);
+    else if (format == ExportFormat::Fb2)
+        chooseExportPath(tr("Export FictionBook"), tr("FictionBook (*.fb2)"), "fb2", format);
     else
         chooseExportPath(tr("Export LaTeX document"), tr("LaTeX document (*.tex)"), "tex", format);
 }
@@ -257,6 +273,13 @@ void MainWindow::exportCurrentPage()
         add(ExportFormat::Odt, tr("OpenDocument text (*.odt)"), {"odt"});
         add(ExportFormat::Rtf, tr("Rich text (*.rtf)"), {"rtf"});
         add(ExportFormat::Epub, tr("E-book (*.epub)"), {"epub"});
+        add(ExportFormat::Fb2, tr("FictionBook (*.fb2)"), {"fb2"});
+        core::OcrDocument single;
+        single.pages = {*page};
+        if (!processing::documentTables(single).isEmpty()) {
+            add(ExportFormat::Xlsx, tr("Tables as Excel workbook (*.xlsx)"), {"xlsx"});
+            add(ExportFormat::Csv, tr("Tables as CSV (*.csv)"), {"csv"});
+        }
         add(ExportFormat::PlainText, tr("Plain text (*.txt)"), {"txt"});
         add(ExportFormat::LayoutHtml, tr("Layout HTML (*.html)"), {"html"});
         add(ExportFormat::ScientificBook, tr("Scientific book HTML (*.html)"), {"html"});
@@ -375,7 +398,7 @@ void MainWindow::startExport(const QString &path, ExportFormat format, bool type
         snapshot.pages = page ? QVector<OcrPage>{*page} : QVector<OcrPage>{};
         // Book-level training rules can contain image crops from other pages.
         snapshot.symbolRules.clear();
-    } else if (pandocFormat(format)) {
+    } else if (pandocFormat(format) || format == ExportFormat::Fb2) {
         snapshot.pages.removeIf([](const auto &page) { return !processing::hasExportContent(page); });
     }
     const auto cancel = exportCancel;
@@ -395,6 +418,11 @@ void MainWindow::startExport(const QString &path, ExportFormat format, bool type
             return processing::CuneiformExporter::write(snapshot, path, *target, *cancel, progress, onlyPage);
         if (format == ExportFormat::LatexDocument)
             return processing::LatexDocumentExporter::write(snapshot,path,*cancel,progress);
+        if (format == ExportFormat::Fb2)
+            return processing::Fb2Exporter::write(snapshot, path, *cancel, progress);
+        if (format == ExportFormat::Xlsx || format == ExportFormat::Csv)
+            return processing::TableExporter::write(snapshot, path, format == ExportFormat::Xlsx ?
+                processing::TableExporter::Format::Xlsx : processing::TableExporter::Format::Csv, *cancel);
         if (const auto office = pandocFormat(format))
             return processing::DocxExporter::write(snapshot, path, *cancel, progress, *office);
         if (format == ExportFormat::PlainText || format == ExportFormat::LayoutHtml || format == ExportFormat::Json) {

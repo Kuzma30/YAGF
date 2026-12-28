@@ -51,7 +51,14 @@ struct OcrWord {
     int sourceFontSizePx = 0;
     QString latexText; // Canonical formula-bearing text retained for Unicode output.
     bool geometryInferred = false; // Editor input extent, not model-localized geometry.
+    // Each character's confidence (0..100, -1 unknown), one a Unicode
+    // character of originalText; empty when the engine gave none. It speaks
+    // for the text only while text is still originalText.
+    QVector<qint8> characterConfidence;
     [[nodiscard]] QString fontFamilyCss() const;
+    // The positions (in text, UTF-16) and confidences of its characters
+    // recognized with less than 'threshold', while its text is as recognized.
+    [[nodiscard]] QVector<QPair<int, int>> uncertainCharacters(double threshold) const;
 };
 
 struct OcrLine {
@@ -83,7 +90,7 @@ struct ImageRegion {
     QRect bounds;
     QString language; // Empty inherits the page recognition language.
     bool notText = false;
-    QString content; // Empty inherits the page engine. Otherwise text, math, mixed, picture or table.
+    QString content; // Empty inherits the page engine. Otherwise text, math, mixed, picture, table or barcode.
     bool autoDetected = false;
     QString detectedLabel; // Original layout-model category, retained for inspection.
     double detectionScore = -1;

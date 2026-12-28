@@ -31,6 +31,23 @@ int main()
                          QStringLiteral("Again"), QStringLiteral("Again"), 80});
     doc.replacePage(source);
     assert(doc.page(1)->words.size() == 3);
+    {   // each letter's confidence is kept with the project, and checked when read
+        OcrDocument rated = doc;
+        rated.page(1)->words[0].characterConfidence = {99, 98, 40, 97, 96};
+        OcrDocument back;
+        QString problem;
+        assert(OcrDocument::fromJson(rated.toJson(), &back, &problem));
+        assert(back.page(1)->words[0].characterConfidence == (QVector<qint8>{99, 98, 40, 97, 96}));
+        assert(back.page(1)->words[1].characterConfidence.isEmpty());
+        QJsonObject json = rated.toJson();
+        QJsonArray pages = json.value("pages").toArray();
+        QJsonObject first = pages.at(0).toObject();
+        QJsonArray list = first.value("words").toArray();
+        QJsonObject word = list.at(0).toObject();
+        word.insert("character_confidence", QJsonArray{99, 300});
+        list.replace(0, word); first.insert("words", list); pages.replace(0, first); json.insert("pages", pages);
+        assert(!OcrDocument::fromJson(json, &back, &problem));
+    }
     assert(doc.page(1)->words.at(0).bounds == QRect(10, 20, 30, 12));
     assert(doc.page(1)->regions.size() == 1);
     assert(doc.page(1)->regions.at(0).paragraphs.at(0).lines.size() == 2);
