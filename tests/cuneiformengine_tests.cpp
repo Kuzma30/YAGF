@@ -179,6 +179,7 @@ int main(int argc, char **argv)
     const auto languages = installedCuneiformLanguages();
     assert(languages && *languages == QStringList({"eng", "ger", "rus", "ukr", "ruseng"}));
     assert(cuneiformLanguageName(QStringLiteral("ukr")) == QStringLiteral("Ukrainian"));
+    assert(installedCuneiformCombinations().isEmpty());	// an older cuneiform lists none
 
     // The service registry makes the engine and keeps it in the settings
     OcrService service;
@@ -294,10 +295,15 @@ int main(int argc, char **argv)
     assert(several.isValid());
     writeExecutable(several.filePath(QStringLiteral("cuneiform")),
         "#!/bin/sh\n"
-        "if [ \"$1\" = -l ] && [ $# = 1 ]; then printf 'Supported languages: eng ger rus ukr ruseng.\\n  auto   found by reading\\n  A+B    a page in several languages\\n'; exit 1; fi\n"
+        "if [ \"$1\" = -l ] && [ $# = 1 ]; then printf 'Supported languages: eng ger rus ukr ruseng.\\nCombined languages: ukr+eng ukr+rus (any languages join with +).\\n  auto   found by reading\\n  A+B    a page in several languages\\n'; exit 1; fi\n"
         "exit 2\n");
     qputenv("PATH", QFile::encodeName(several.path()) + ':' + plainPath);
     assert(CuneiformEngine::readsSeveralLanguages());
+    assert(installedCuneiformCombinations() == QStringList({"ukr+eng", "ukr+rus"}));
+    assert(cuneiformLanguageName(QStringLiteral("ukr+eng")) == QStringLiteral("Ukrainian + English"));
+    assert(cuneiformChosenLanguages(QStringLiteral("uk+en")) == QStringList({"ukr", "eng"}));
+    assert(cuneiformChosenLanguages(QStringLiteral("rus+eng")) == QStringList({"rus", "eng"}));
+    assert(cuneiformChosenLanguages(QStringLiteral("ruseng")) == QStringList({"ruseng"}));
     assert(CuneiformEngine::modelLanguage(QStringLiteral("uk+en")) == QStringLiteral("ukr+eng"));
     assert(CuneiformEngine::modelLanguage(QStringLiteral("rus+eng")) == QStringLiteral("ruseng"));
     assert(CuneiformEngine::modelLanguage(QStringLiteral("ukr+jpn+rus")) == QStringLiteral("ukr+rus"));

@@ -66,7 +66,10 @@ bool ratesLetters(const QString &executable) { return usageOf(executable).contai
 
 } // namespace
 
-std::expected<QStringList,QString> installedCuneiformLanguages()
+namespace {
+
+// What cuneiform -l prints (it exits with 1 here).
+std::expected<QString,QString> languageListing()
 {
     if (QStandardPaths::findExecutable(QStringLiteral("cuneiform")).isEmpty())
         return std::unexpected(QStringLiteral("cuneiform is not installed or is not on PATH."));
@@ -77,8 +80,33 @@ std::expected<QStringList,QString> installedCuneiformLanguages()
         process.waitForFinished();
         return std::unexpected(QStringLiteral("cuneiform -l did not answer."));
     }
-    // "Supported languages: eng ger fra ... tur." (cuneiform exits with 1 here)
-    const QString output = QString::fromUtf8(process.readAllStandardOutput() + process.readAllStandardError());
+    return QString::fromUtf8(process.readAllStandardOutput() + process.readAllStandardError());
+}
+
+} // namespace
+
+QStringList installedCuneiformCombinations()
+{
+    const auto output = languageListing();
+    if (!output) return {};
+    // "Combined languages: ukr+eng ukr+rus ... (any languages join with +)."
+    static const QRegularExpression line(QStringLiteral("Combined languages:([^(\\n]*)"));
+    const auto match = line.match(*output);
+    QStringList codes;
+    if (match.hasMatch())
+        for (QString code : match.captured(1).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+            code.remove(QLatin1Char('.'));
+            if (code.contains(QLatin1Char('+')) && !codes.contains(code)) codes.append(code);
+        }
+    return codes;
+}
+
+std::expected<QStringList,QString> installedCuneiformLanguages()
+{
+    const auto listing = languageListing();
+    if (!listing) return std::unexpected(listing.error());
+    // "Supported languages: eng ger fra ... tur."
+    const QString &output = *listing;
     static const QRegularExpression line(QStringLiteral("Supported languages:([^\\n]*)"));
     const auto match = line.match(output);
     if (!match.hasMatch())
@@ -100,7 +128,23 @@ QString cuneiformLanguageName(const QString &code)
         {"dan", "Danish"}, {"por", "Portuguese"}, {"dut", "Dutch"}, {"cze", "Czech"},
         {"rum", "Romanian"}, {"hun", "Hungarian"}, {"bul", "Bulgarian"}, {"slv", "Slovenian"},
         {"lav", "Latvian"}, {"lit", "Lithuanian"}, {"est", "Estonian"}, {"tur", "Turkish"}};
+    if (code.contains(QLatin1Char('+'))) {
+        QStringList parts;
+        for (const auto &part : code.split(QLatin1Char('+'), Qt::SkipEmptyParts))
+            parts.append(names.value(part, part));
+        return parts.join(QStringLiteral(" + "));
+    }
     return names.value(code, code);
+}
+
+QStringList cuneiformChosenLanguages(const QString &language)
+{
+    const QString chosen = CuneiformEngine::modelLanguage(language);
+    // rus and eng checked apart are read as ruseng: keep them shown apart
+    if (chosen == QStringLiteral("ruseng") && CuneiformEngine::readsSeveralLanguages()
+        && !language.contains(QStringLiteral("ruseng")))
+        return {QStringLiteral("rus"), QStringLiteral("eng")};
+    return chosen.split(QLatin1Char('+'), Qt::SkipEmptyParts);
 }
 
 bool CuneiformEngine::knownLanguage(const QString &code)

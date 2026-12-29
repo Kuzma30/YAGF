@@ -9,8 +9,15 @@ namespace yagf::processing {
 // Cuneiform's languages, as `cuneiform -l` lists them: eng, ger, rus,
 // ukr, ruseng (Russian and English together), ...
 std::expected<QStringList,QString> installedCuneiformLanguages();
-// A readable name of a Cuneiform language code ("ukr" -> "Ukrainian").
+// The usual combinations of them this cuneiform lists ("Combined languages:
+// ukr+eng ukr+rus ..."); none for a cuneiform that lists none.
+QStringList installedCuneiformCombinations();
+// A readable name of a Cuneiform language code ("ukr" -> "Ukrainian",
+// "ukr+eng" -> "Ukrainian + English").
 QString cuneiformLanguageName(const QString &code);
+// The languages to show checked for a language setting: the one Cuneiform
+// reads, or each of several ("rus+eng" -> rus, eng; "ruseng" stays one).
+QStringList cuneiformChosenLanguages(const QString &language);
 
 // Cuneiform OCR as a local subprocess. Recognition writes Tesseract's TSV
 // (cuneiform -f tsv, which cuneiform-ai added), so the word boxes are read like

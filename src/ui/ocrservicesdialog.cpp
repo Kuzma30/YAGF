@@ -378,6 +378,7 @@ OcrServicesDialog::OcrServicesDialog(QVector<OcrService> services,OcrService act
     connect(buttons,&QDialogButtonBox::accepted,this,&OcrServicesDialog::save); connect(buttons,&QDialogButtonBox::rejected,this,&OcrServicesDialog::reject);
     hiddenLanguages = QSettings("YAGF","YAGF Revival").value("ocr/hiddenTesseractLanguages").toStringList();
     if (auto languages = installedCuneiformLanguages()) cuneiformLanguages = *languages;
+    cuneiformCombinations = installedCuneiformCombinations();
     connect(&languageWatcher, &QFutureWatcherBase::finished, this, [this] {
         localLanguages = languageWatcher.result();
         populateTextModels();
@@ -470,6 +471,10 @@ void OcrServicesDialog::fillTextLanguages(const OcrService &service)
             items.append({tr("Automatic: found by reading"), QStringLiteral("auto")});
         for (const auto &code : cuneiformLanguages)
             items.append({tr("%1 (%2)").arg(cuneiformLanguageName(code), code), code});
+        // a page in several languages (ukr+eng, ...); others can be typed in
+        for (const auto &code : cuneiformCombinations)
+            items.append({tr("%1 (%2)").arg(cuneiformLanguageName(code), code), code});
+        editable = CuneiformEngine::readsSeveralLanguages();
         if (std::ranges::none_of(items,[&](const auto &item){return item.second==current;}))
             items.append({tr("%1 (%2)").arg(cuneiformLanguageName(current), current), current});
     } else if (service.provider == "paddleocr") {

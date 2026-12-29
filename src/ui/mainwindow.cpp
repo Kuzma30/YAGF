@@ -1023,10 +1023,20 @@ MainWindow::MainWindow()
     connect(ocrLanguageList, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
         if (processor.engineId() == "cuneiform") {
             const QString code = item->data(Qt::UserRole).toString();
-            if (item->checkState() == Qt::Checked) languageEdit->setText(code);
-            else if (processing::CuneiformEngine::modelLanguage(languageEdit->text()) == code) {
-                const QSignalBlocker blocker(ocrLanguageList);
-                item->setCheckState(Qt::Checked);	// one stays chosen
+            const bool several = processing::CuneiformEngine::readsSeveralLanguages();
+            QStringList chosen = processing::cuneiformChosenLanguages(languageEdit->text());
+            chosen.removeAll(QStringLiteral("auto"));
+            if (item->checkState() == Qt::Checked) {
+                // automatic, or a language alone for a cuneiform that reads one a page
+                if (code == QStringLiteral("auto") || !several) chosen = {code};
+                else if (!chosen.contains(code)) chosen.append(code);
+                languageEdit->setText(chosen.join('+'));
+            } else {
+                chosen.removeAll(code);
+                if (chosen.isEmpty()) {
+                    const QSignalBlocker blocker(ocrLanguageList);
+                    item->setCheckState(Qt::Checked);	// one stays chosen
+                } else languageEdit->setText(chosen.join('+'));
             }
             return;
         }
@@ -1042,7 +1052,7 @@ MainWindow::MainWindow()
         languagePickerButton->setToolTip(tr("OCR languages: %1. Select languages or enter a combination.").arg(codes));
         const QSignalBlocker blocker(ocrLanguageList);
         const auto selected = processor.engineId() == "cuneiform"
-            ? QStringList{processing::CuneiformEngine::modelLanguage(codes)} : codes.split('+', Qt::SkipEmptyParts);
+            ? processing::cuneiformChosenLanguages(codes) : codes.split('+', Qt::SkipEmptyParts);
         for (int i = 0; i < ocrLanguageList->count(); ++i)
             ocrLanguageList->item(i)->setCheckState(selected.contains(ocrLanguageList->item(i)->data(Qt::UserRole).toString()) ? Qt::Checked : Qt::Unchecked);
     };
@@ -3083,20 +3093,22 @@ void MainWindow::refreshOcrLanguageList()
     const bool cuneiform = processor.engineId() == "cuneiform";
     ocrLanguageList->setVisible(local || cuneiform);
     ocrLanguageStatus->setText(local ? tr("Check languages to recognize together. The first code is primary.")
-        : cuneiform ? tr("Cuneiform reads one language a page. Automatic finds it by reading.")
+        : cuneiform ? (processing::CuneiformEngine::readsSeveralLanguages()
+            ? tr("Check the languages of the page: several are read together (ukr+eng, ukr+rus). Automatic finds one by reading.")
+            : tr("Cuneiform reads one language a page. Automatic finds it by reading."))
         : languageEdit->toolTip());
     if (cuneiform) {
-        // one language: checking one unchecks the rest
+        // one language, or several for a cuneiform that reads them together
         QStringList codes;
         if (processing::CuneiformEngine::findsLanguage()) codes.append(QStringLiteral("auto"));
         if (const auto installed = processing::installedCuneiformLanguages()) codes.append(*installed);
-        const auto chosen = processing::CuneiformEngine::modelLanguage(languageEdit->text());
+        const auto chosen = processing::cuneiformChosenLanguages(languageEdit->text());
         for (const auto &code : codes) {
             auto *item = new QListWidgetItem(code == QStringLiteral("auto") ? tr("Automatic: found by reading")
                 : tr("%1 (%2)").arg(processing::cuneiformLanguageName(code), code), ocrLanguageList);
             item->setData(Qt::UserRole, code);
             item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-            item->setCheckState(code == chosen ? Qt::Checked : Qt::Unchecked);
+            item->setCheckState(chosen.contains(code) ? Qt::Checked : Qt::Unchecked);
         }
         return;
     }

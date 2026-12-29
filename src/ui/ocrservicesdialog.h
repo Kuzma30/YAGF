@@ -65,6 +65,7 @@ private:
     QList<OcrLanguageChoice> localLanguages;
     QStringList hiddenLanguages;
     QStringList cuneiformLanguages;	// what cuneiform -l lists
+    QStringList cuneiformCombinations;	// and the combinations it lists (ukr+eng, ...)
     std::stop_source stop;
     bool opened=false,busy=false,filling=false;
 };
