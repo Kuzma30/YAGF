@@ -1,3 +1,4 @@
+#include <cmath>
 #include "cuneiformengine.h"
 #include "ocrservices.h"
 
@@ -318,6 +319,40 @@ int main(int argc, char **argv)
         assert(engine.lastStructuredOutput()[QStringLiteral("language_found")].toBool());
     }
     qputenv("PATH", plainPath);
+    // A cuneiform that prepares pages: the turn and skew it finds, and the
+    // page black and white as it is
+    {
+        QTemporaryDir preparer;
+        assert(preparer.isValid());
+        QImage bw(image.size(), QImage::Format_Mono);
+        bw.fill(1);
+        const QString bwPath = preparer.filePath(QStringLiteral("bw.png"));
+        assert(bw.save(bwPath, "PNG"));
+        writeExecutable(preparer.filePath(QStringLiteral("cuneiform")),
+            "#!/bin/sh\n"
+            "[ $# = 0 ] && { echo '  --save-pages PREFIX'; echo '  --prepare-only'; exit 1; }\n"
+            "prefix=; on=; only=\n"
+            "while [ $# -gt 0 ]; do\n"
+            "  case \"$1\" in --save-pages) prefix=$2; shift;; --deskew) [ \"$2\" = on ] && on=1; shift;; --prepare-only) only=1;; esac\n"
+            "  shift\n"
+            "done\n"
+            "[ -n \"$only\" ] && [ -n \"$prefix\" ] || exit 2\n"
+            "cp \"$TEST_BW_FILE\" \"$prefix-001.png\"\n"
+            "[ -n \"$on\" ] && echo 'skew of 3.04 degrees straightened, turned 90 degrees'\n"
+            "echo \"Saved $prefix-001.png\"\n");
+        qputenv("TEST_BW_FILE", QFile::encodeName(bwPath));
+        qputenv("PATH", QFile::encodeName(preparer.path()) + ':' + plainPath);
+        assert(CuneiformEngine::preparesPages());
+        std::stop_source preparing;
+        auto prepared = CuneiformEngine::preparePage(image, QStringLiteral("eng"), preparing.get_token());
+        assert(prepared);
+        assert(prepared->settings.quarterTurns == 1);
+        assert(std::abs(prepared->settings.deskewDegrees + 3.0) < 1e-9);
+        assert(!prepared->settings.restoredPng.isEmpty());
+        assert(prepared->settings.restorationGeometry.sourceSize == QSizeF(image.size()));
+        assert(prepared->note.contains(QStringLiteral("90")) && prepared->note.contains(QStringLiteral("3.0")));
+        qputenv("PATH", plainPath);
+    }
     // without cuneiform
     qputenv("PATH", "/nonexistent");
     std::stop_source fresh;

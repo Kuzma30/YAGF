@@ -1,6 +1,7 @@
 #pragma once
 
 #include "iocrengine.h"
+#include "preprocesssettings.h"
 
 #include <QJsonArray>
 
@@ -60,6 +61,17 @@ public:
     static std::expected<TableReading, OcrError> parseCells(const QByteArray &cells);
     // This cuneiform writes table cells (cuneiform-ai 1.2 and later).
     static bool readsTables();
+
+    // The page prepared as Cuneiform prepares it to read it: made black and
+    // white (its own binarization; a negative made positive), turned upright
+    // and straightened. The turn and the skew are YAGF's own (quarterTurns,
+    // deskewDegrees) so that the boxes and the page shown keep one geometry;
+    // the black and white page is the restored page under them.
+    struct Preparation { core::PreprocessSettings settings; QString note; };
+    static std::expected<Preparation, OcrError> preparePage(
+        const QImage &image, const QString &language, std::stop_token stop);
+    // This cuneiform prepares pages without reading them (--prepare-only).
+    static bool preparesPages();
 private:
     std::expected<QByteArray, OcrError> run(const QImage &image, const OcrOptions &options,
         const QString &format, const QStringList &extra, std::stop_token stop);

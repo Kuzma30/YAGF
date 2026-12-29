@@ -624,7 +624,10 @@ void DocumentProcessor::startOcrImage(const QString &path, const QImage &image,
     const bool deskewLayout = splitOnly || automaticLayout || (smart && automatic && region.isEmpty() && selected.isEmpty());
     const auto layoutBase = deskewLayout && savedPage ? *savedPage : core::OcrPage{};
     const auto rawPath = pagedSource ? pageFile(options.pageNumber) : sourcePath;
-    ocrWatcher.setFuture(QtConcurrent::run([this, path, image, options, region, token, formulaRegions, pagedSource, jobDpi, savedImageSize, savedDpi, batch, blocks, smart, automatic, localText, splitOnly, selected, rawOutput, symbolRules, unicodeFormulas, layoutService, automaticLayout, deferredCompanion, parallelFormulas, savedCoordinates, preprocessing, sourcePath, rawPath, layoutBase, deskewLayout]() mutable {
+    // a whole page YAGF left as it is, to be read by Cuneiform: Cuneiform prepares it
+    const bool cuneiformPrepares = cuneiformPreprocessing && engine->id() == "cuneiform" && !splitOnly
+        && region.isEmpty() && selected.isEmpty() && blocks.isEmpty() && preprocessing.isIdentity();
+    ocrWatcher.setFuture(QtConcurrent::run([this, path, image, options, region, token, formulaRegions, pagedSource, jobDpi, savedImageSize, savedDpi, batch, blocks, smart, automatic, localText, splitOnly, selected, rawOutput, symbolRules, unicodeFormulas, layoutService, automaticLayout, deferredCompanion, parallelFormulas, savedCoordinates, preprocessing, sourcePath, rawPath, layoutBase, deskewLayout, cuneiformPrepares]() mutable {
         const auto startedUtc=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
         QElapsedTimer elapsed;elapsed.start();QImage auditInput;core::OcrPage auditPage;
         auto perform=[&]() -> OcrJobResult {
@@ -674,6 +677,34 @@ void DocumentProcessor::startOcrImage(const QString &path, const QImage &image,
             savedCoordinates = layout->page.coordinates;
             preprocessing = layout->page.preprocessing;
             sourceSize = raw.size();
+        }
+        bool reframed = deskewLayout;	// the page read is not the page shown before
+        if (cuneiformPrepares) {
+            if (options.progress) options.progress(QStringLiteral("Preparing the page with Cuneiform"), 0, 0);
+            auto prepared = CuneiformEngine::preparePage(input, options.language, token);
+            if (!prepared && prepared.error().cancelled) {
+                result.outcome = std::unexpected(prepared.error());
+                return result;
+            }
+            if (!prepared)
+                result.warnings.append(QStringLiteral("The page was read as it is: %1").arg(prepared.error().message));
+            else {
+                const int pdfDpi = pageSourceKind(sourcePath) == PageSourceKind::Pdf ? dpi : 0;
+                auto coordinates = ImageProcessor::coordinatePipeline(input.size(), prepared->settings, pdfDpi);
+                auto image = coordinates ? ImageProcessor::apply(input, prepared->settings)
+                                         : std::expected<QImage, QString>(std::unexpected(coordinates.error()));
+                if (!image)
+                    result.warnings.append(QStringLiteral("The page was read as it is: %1").arg(image.error()));
+                else {
+                    sourceSize = input.size();
+                    input = std::move(*image);
+                    savedCoordinates = *coordinates;
+                    preprocessing = std::move(prepared->settings);
+                    reframed = true;
+                    if (options.progress && !prepared->note.isEmpty())
+                        options.progress(QStringLiteral("Cuneiform prepared the page: %1").arg(prepared->note), 0, 0);
+                }
+            }
         }
         // Table blocks go to Cuneiform's table reader; the page's reading
         // passes over them as over pictures
@@ -837,7 +868,7 @@ void DocumentProcessor::startOcrImage(const QString &path, const QImage &image,
             }
             if (!smart) page.engineId = engine->id();
             page.renderDpi = dpi;
-            if (deskewLayout) {
+            if (reframed) {
                 page.sourceWidth = sourceSize.width();
                 page.sourceHeight = sourceSize.height();
             }

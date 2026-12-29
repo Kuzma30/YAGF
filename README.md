@@ -142,6 +142,19 @@ Word document or LaTeX with its own layout, fonts, tables and pictures;
 corrections made in YAGF are not in that output. Export current page offers
 the same formats for one page.
 
+**Whose preprocessing.** Cuneiform reads the page as YAGF shows it. Under
+**Tools → Recognition → Page preprocessing** choose **By YAGF** (straighten
+and clean the page yourself with Preprocess) or **By Cuneiform**: a page not
+preprocessed in YAGF is then made black and white by Cuneiform's own
+binarization, turned upright and straightened by the skew Cuneiform finds,
+and shown so; the words' boxes lie on that page. Preprocess shows the turn
+and the angle, and can change or undo them (cuneiform-ai with
+`--prepare-only`).
+
+**Languages.** Check several languages for Cuneiform in the language list
+(`ukr+eng`, `ukr+rus`, ...) when the page has them; the recognition settings
+list the usual combinations, and others can be typed in.
+
 **Table blocks.** Draw a block around a table, right-click it and choose
 **Block content → Table**. Whatever engine reads the page, Cuneiform reads
 that block as one table (`cuneiform --table -f cells`, cuneiform-ai 1.2 or

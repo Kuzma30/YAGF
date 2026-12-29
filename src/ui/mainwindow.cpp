@@ -43,6 +43,7 @@
 #include "blockfont.h"
 
 #include <QCloseEvent>
+#include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
 #include <QCheckBox>
@@ -855,6 +856,28 @@ MainWindow::MainWindow()
         document.useRawOcrOutput = enabled;
         if (!originalPath.isEmpty()) { externalDirty = true; refreshDirty(); }
     });
+    {
+        // whose preparation of the page Cuneiform reads: YAGF's (Preprocess),
+        // or Cuneiform's own, shown as the page
+        auto *preparation = recognitionToolsMenu->addMenu(tr("Page preprocessing"));
+        preparation->setToolTip(tr("Cuneiform engine: who prepares a page that was not preprocessed in YAGF."));
+        auto *group = new QActionGroup(preparation);
+        auto *byYagf = preparation->addAction(tr("By YAGF (Preprocess)"));
+        byYagf->setObjectName(QStringLiteral("yagfPreprocessingAction"));
+        byYagf->setToolTip(tr("Cuneiform reads the page as YAGF shows it: straighten and clean it with Preprocess."));
+        auto *byCuneiform = preparation->addAction(tr("By Cuneiform (shows the page it reads)"));
+        byCuneiform->setObjectName(QStringLiteral("cuneiformPreprocessingAction"));
+        byCuneiform->setToolTip(tr("A page not preprocessed in YAGF is made black and white, turned and straightened "
+            "by Cuneiform before it is read, and shown so. Preprocess shows or changes what was done."));
+        for (auto *action : {byYagf, byCuneiform}) { action->setCheckable(true); group->addAction(action); }
+        const bool cuneiformPrepares = QSettings("YAGF","YAGF Revival").value("ocr/cuneiformPreprocessing", false).toBool();
+        (cuneiformPrepares ? byCuneiform : byYagf)->setChecked(true);
+        processor.setCuneiformPreprocessing(cuneiformPrepares);
+        connect(byCuneiform, &QAction::toggled, this, [this](bool enabled) {
+            processor.setCuneiformPreprocessing(enabled);
+            QSettings("YAGF","YAGF Revival").setValue("ocr/cuneiformPreprocessing", enabled);
+        });
+    }
     preserveFormattingAction = recognitionToolsMenu->addAction(tr("Preserve formatting"));
     preserveFormattingAction->setObjectName(QStringLiteral("preserveFormattingAction"));
     preserveFormattingAction->setCheckable(true);

@@ -46,6 +46,11 @@ public:
     void setEngine(std::unique_ptr<IOcrEngine> replacement);
     void setNativeEngine(std::unique_ptr<IOcrEngine> replacement);
     void setMathMode(bool enabled);
+    // Pages read with Cuneiform are prepared by Cuneiform (made black and
+    // white, turned, straightened) when YAGF has not prepared them: the page
+    // shown is then the page it reads.
+    void setCuneiformPreprocessing(bool enabled) { cuneiformPreprocessing = enabled; }
+    [[nodiscard]] bool usesCuneiformPreprocessing() const { return cuneiformPreprocessing; }
     void setSpecialists(std::unique_ptr<IOcrEngine> formulas, std::unique_ptr<IOcrEngine> prose);
     void resetSource();
     void openDocument(const QString &path);
@@ -117,6 +122,7 @@ private:
     std::unique_ptr<IOcrEngine> formulaRecognizer;
     OcrService selectedFormulaService;
     std::optional<PageLayoutOptions> pageLayoutService;
+    bool cuneiformPreprocessing = false;
     std::vector<ComparisonEngine> comparisonEngines;
     QTemporaryDir temporaryDir;
     Job job = Job::None;

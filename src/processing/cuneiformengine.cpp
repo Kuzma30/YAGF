@@ -1,6 +1,8 @@
 #include "cuneiformengine.h"
 #include "tesseractengine.h"
 
+#include <cmath>
+
 #include <QElapsedTimer>
 #include <QFile>
 #include <QHash>
@@ -334,6 +336,95 @@ std::expected<RecognitionResult, OcrError> CuneiformEngine::recognizeResult(
     result.provenance.task = "ocr";
     result.structuredOutput = structuredOutput;
     return result;
+}
+
+bool CuneiformEngine::preparesPages()
+{
+    const QString executable = QStandardPaths::findExecutable(QStringLiteral("cuneiform"));
+    return !executable.isEmpty() && usageOf(executable).contains("--prepare-only");
+}
+
+std::expected<CuneiformEngine::Preparation, OcrError> CuneiformEngine::preparePage(
+    const QImage &image, const QString &language, std::stop_token stop)
+{
+    if (image.isNull()) return std::unexpected(OcrError{QStringLiteral("Invalid OCR image.")});
+    const QString executable = QStandardPaths::findExecutable(QStringLiteral("cuneiform"));
+    if (executable.isEmpty())
+        return std::unexpected(OcrError{QStringLiteral("cuneiform is not installed or is not on PATH.")});
+    if (!preparesPages())
+        return std::unexpected(OcrError{QStringLiteral("This Cuneiform does not prepare pages (cuneiform-ai with --prepare-only does).")});
+    QTemporaryDir temporary;
+    if (!temporary.isValid())
+        return std::unexpected(OcrError{QStringLiteral("Could not create OCR temporary files.")});
+    QImage input = image.format() == QImage::Format_Mono || image.format() == QImage::Format_Grayscale8
+        ? image : image.convertToFormat(QImage::Format_RGB888);
+    if (input.dotsPerMeterX() < 3937) {
+        input.setDotsPerMeterX(11811);
+        input.setDotsPerMeterY(11811);
+    }
+    const QString imagePath = temporary.filePath(QStringLiteral("input.bmp"));
+    if (!input.save(imagePath, "BMP"))
+        return std::unexpected(OcrError{QStringLiteral("Could not prepare the OCR image.")});
+    // runs cuneiform there; its standard output
+    const auto prepare = [&](const QStringList &arguments) -> std::expected<QByteArray, OcrError> {
+        QProcess process;
+        process.setWorkingDirectory(temporary.path());
+        process.start(executable, arguments);
+        if (!process.waitForStarted(10'000))
+            return std::unexpected(OcrError{QStringLiteral("Could not start cuneiform: %1").arg(process.errorString())});
+        QElapsedTimer timer;
+        timer.start();
+        while (process.state() != QProcess::NotRunning) {
+            if (stop.stop_requested() || timer.elapsed() > 180'000) {
+                process.kill();
+                process.waitForFinished(2000);
+                if (stop.stop_requested()) return std::unexpected(OcrError{{}, true});
+                return std::unexpected(OcrError{QStringLiteral("Cuneiform timed out.")});
+            }
+            process.waitForFinished(100);
+        }
+        if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+            return std::unexpected(OcrError{QStringLiteral("Cuneiform could not prepare the page: %1")
+                .arg(QString::fromUtf8(process.readAllStandardError()).trimmed())});
+        return process.readAllStandardOutput();
+    };
+    // the turn and the skew it finds (straightening any skew it sees), and
+    // the page made black and white as it is, so that YAGF turns it
+    auto found = prepare({QStringLiteral("-l"), modelLanguage(language), QStringLiteral("--deskew"), QStringLiteral("on"),
+        QStringLiteral("--upscale"), QStringLiteral("off"), QStringLiteral("--photo"), QStringLiteral("off"),
+        QStringLiteral("--save-pages"), QStringLiteral("turned"), QStringLiteral("--prepare-only"), imagePath});
+    if (!found) return std::unexpected(found.error());
+    auto flat = prepare({QStringLiteral("--deskew"), QStringLiteral("off"), QStringLiteral("--orientation"), QStringLiteral("off"),
+        QStringLiteral("--upscale"), QStringLiteral("off"), QStringLiteral("--photo"), QStringLiteral("off"),
+        QStringLiteral("--save-pages"), QStringLiteral("flat"), QStringLiteral("--prepare-only"), imagePath});
+    if (!flat) return std::unexpected(flat.error());
+    QFile page(temporary.filePath(QStringLiteral("flat-001.png")));
+    if (!page.open(QIODevice::ReadOnly))
+        return std::unexpected(OcrError{QStringLiteral("Cuneiform did not write the prepared page.")});
+    Preparation prepared;
+    prepared.settings.restoredPng = page.readAll();
+    // the restored page lies over the original pixel for pixel
+    prepared.settings.restorationGeometry.sourceSize = image.size();
+    // "skew of 3.00 degrees straightened" (Cuneiform turns it clockwise by
+    // that, YAGF by minus deskewDegrees), "turned 90 degrees" (clockwise)
+    const QString said = QString::fromUtf8(*found);
+    static const QRegularExpression skew(QStringLiteral("skew of (-?[0-9.]+) degrees straightened"));
+    static const QRegularExpression turn(QStringLiteral("(?:^|, )turned (90|180|270) degrees"), QRegularExpression::MultilineOption);
+    QStringList notes;
+    if (const auto match = turn.match(said); match.hasMatch()) {
+        prepared.settings.quarterTurns = match.captured(1).toInt() / 90;
+        notes << QStringLiteral("turned %1°").arg(match.captured(1));
+    }
+    if (const auto match = skew.match(said); match.hasMatch()) {
+        const double degrees = match.captured(1).toDouble();
+        if (std::isfinite(degrees) && std::abs(degrees) <= 15) {
+            prepared.settings.deskewDegrees = -std::round(degrees * 10) / 10;
+            notes << QStringLiteral("straightened by %1°").arg(degrees, 0, 'f', 1);
+        }
+    }
+    if (said.contains("read as its negative")) notes << QStringLiteral("made positive");
+    prepared.note = notes.join(QStringLiteral(", "));
+    return prepared;
 }
 
 bool CuneiformEngine::readsTables()
