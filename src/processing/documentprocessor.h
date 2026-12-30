@@ -15,6 +15,7 @@
 #include "iocrengine.h"
 #include "parallelocr.h"
 #include "aipagelayout.h"
+#include "cuneiformahead.h"
 
 #include <memory>
 #include <optional>
@@ -81,7 +82,7 @@ signals:
     void specialistWarning(const QString &message);
     void recognitionStage(int page, const QString &stage, int complete, int total);
 private:
-    enum class Job : quint8 { None, DocumentInfo, DocumentRender, Ocr, SplitBlocks, BatchRender, BatchOcr };
+    enum class Job : quint8 { None, DocumentInfo, DocumentRender, Ocr, SplitBlocks, BatchRender, BatchAhead, BatchOcr };
     void discardRenderedPage(Job finishedJob);
     int selectedRenderDpi(int number) const;
     QString pagePrefix(int number) const;
@@ -93,6 +94,14 @@ private:
     void start(Job job, const QString &program, const QStringList &arguments);
     void startNextThumbnail();
     void startNextBatchPage();
+    // Pages for Cuneiform are rendered and read several at once, then taken
+    // one after another as any batch page is.
+    bool beginReadAhead();
+    void renderBatchPage(qsizetype index);
+    void batchPageRendered(const QString &path);
+    void batchRenderFailed(const QString &message);
+    void readGatheredPages();
+    std::optional<CuneiformAheadPage> aheadPage(const BatchPageOptions &page, const QString &path) const;
     void prepareBatchImage(const QString &path);
     void finishBatchError(const QString &message);
     void startOcrImage(const QString &path, const QImage &image, OcrOptions options,
@@ -134,6 +143,13 @@ private:
     int thumbnailCount = 0;
     QVector<BatchPageOptions> batchPages;
     qsizetype batchIndex = 0;
+    qsizetype batchRenderIndex = 0; // the page being rendered: batchIndex, or one after it to be read ahead
+    qsizetype aheadEnd = 0; // the pages before it are read ahead, or were tried
+    bool gathering = false; // rendering pages to be read ahead
+    qint64 gatheredBytes = 0;
+    QVector<CuneiformAheadPage> gathered;
+    CuneiformAhead ahead;
+    QFutureWatcher<CuneiformAhead> aheadWatcher;
     QSize batchSourceSize;
     core::CoordinatePipeline batchCoordinates;
     QHash<int, int> renderedDpis;

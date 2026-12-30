@@ -21,6 +21,7 @@ YAGF/
     core/projectfile.{h,cpp}         versioned and portable project save/load
     core/preprocesssettings.h         per-page, persisted quality options
     processing/documentprocessor.{h,cpp}  async OCR jobs, PDF rendering and batching
+    processing/cuneiformahead.{h,cpp}  batch pages read ahead in one Cuneiform run (--jobs), then processed in turn
     processing/iocrengine.h          engine contract and capability flags
     processing/modelprofile.{h,cpp}  validated model capabilities and requirement matching
     processing/tesseractengine.{h,cpp}    Tesseract subprocess and TSV adapter

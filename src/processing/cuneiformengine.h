@@ -4,6 +4,10 @@
 #include "preprocesssettings.h"
 
 #include <QJsonArray>
+#include <QSize>
+#include <QVector>
+
+#include <optional>
 
 namespace yagf::processing {
 
@@ -70,6 +74,22 @@ public:
     struct Preparation { core::PreprocessSettings settings; QString note; };
     static std::expected<Preparation, OcrError> preparePage(
         const QImage &image, const QString &language, std::stop_token stop);
+    // A page image as a file savePage wrote, and its size.
+    struct PageFile { QString path; QSize size; };
+    static bool savePage(const QImage &image, const QString &path);
+    // Several pages prepared in one run; a page that could not be is empty.
+    static std::expected<QVector<std::optional<Preparation>>, OcrError> preparePages(
+        const QVector<PageFile> &pages, const QString &language, std::stop_token stop);
+    // How many pages one cuneiform reads at the same time here: its --jobs, one
+    // for each processor; 1 for a cuneiform without --jobs.
+    static int pagesAtOnce();
+    // The TSV of each page, read in one run: what recognizeResult takes as
+    // OcrOptions::outputReadAhead. An error unless every page was read, and
+    // for the language "auto", which Cuneiform finds once for all its pages.
+    static std::expected<QVector<QByteArray>, OcrError> readPages(const QVector<PageFile> &pages,
+        const QString &language, std::stop_token stop, const OcrProgress &progress = {});
+    // A TSV of 'count' pages, one for each page.
+    static std::expected<QVector<QByteArray>, OcrError> splitTsv(const QByteArray &tsv, qsizetype count);
     // This cuneiform prepares pages without reading them (--prepare-only).
     static bool preparesPages();
 private:

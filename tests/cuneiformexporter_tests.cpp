@@ -1,3 +1,4 @@
+#include "cuneiformengine.h"
 #include "cuneiformexporter.h"
 
 #include <QFile>
@@ -161,6 +162,23 @@ int main(int argc, char **argv)
     assert(result.status == Status::Error && result.error.contains(QStringLiteral("Cannot recognize")));
     assert(read(pdf).startsWith("FAKE pdf"));
     qunsetenv("TEST_FAIL");
+
+    // a cuneiform with --jobs reads the pages at once (one processor: does not)
+    {
+        QTemporaryDir several;
+        writeExecutable(several.filePath(QStringLiteral("cuneiform")),
+            "#!/bin/sh\n[ $# = 0 ] && { echo '  -j, --jobs N|auto'; exit 1; }\n"
+            "while [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=$2; [ \"$1\" = --jobs ] && jobs=$2; shift; done\n"
+            "echo \"JOBS $jobs\" > \"$out\"\n");
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", QFile::encodeName(several.path()) + ':' + path);
+        const bool atOnce = yagf::processing::CuneiformEngine::pagesAtOnce() > 1;
+        result = CuneiformExporter::write(document, pdf, CuneiformExporter::Format::Pdf, stop);
+        assert(result.status == Status::Success && read(pdf).trimmed() == (atOnce ? "JOBS 2" : "JOBS"));
+        result = CuneiformExporter::write(document, pdf, CuneiformExporter::Format::Pdf, stop, {}, 2);
+        assert(result.status == Status::Success && read(pdf).trimmed() == "JOBS");
+        qputenv("PATH", path);
+    }
 
     // the language: what most recognized pages have, mapped to Cuneiform's code
     core::OcrPage p1, p2, p3;

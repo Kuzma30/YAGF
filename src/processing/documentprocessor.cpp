@@ -142,12 +142,12 @@ DocumentProcessor::DocumentProcessor(QObject *parent, const core::OcrDocument *s
             discardRenderedPage(finishedJob);
             const QString message = tr("Processing failed: %1")
                 .arg(QString::fromUtf8(process.readAllStandardError()).trimmed());
-            if (finishedJob == Job::BatchRender) finishBatchError(message);
+            if (finishedJob == Job::BatchRender) batchRenderFailed(message);
             else { job = Job::None; emit busyChanged(false); emit failed(message); }
             return;
         }
         if (finishedJob == Job::DocumentRender || finishedJob == Job::BatchRender) {
-            const int number = finishedJob == Job::BatchRender ? batchPages.at(batchIndex).number : requestedPage;
+            const int number = finishedJob == Job::BatchRender ? batchPages.at(batchRenderIndex).number : requestedPage;
             if (adaptRenderedPage(number)) {
                 const auto command = pageRenderCommand(sourcePath(number), sourcePage(number), pagePrefix(number), false, selectedRenderDpi(number));
                 process.start(command.program, command.arguments);
@@ -155,7 +155,7 @@ DocumentProcessor::DocumentProcessor(QObject *parent, const core::OcrDocument *s
             }
         }
         if (finishedJob == Job::BatchRender) {
-            prepareBatchImage(pageFile(batchPages.at(batchIndex).number));
+            batchPageRendered(pageFile(batchPages.at(batchRenderIndex).number));
             return;
         }
         job = Job::None;
@@ -256,6 +256,20 @@ DocumentProcessor::DocumentProcessor(QObject *parent, const core::OcrDocument *s
             } else emit recognized(std::move(*result.outcome), result.offset, result.region);
         }
     });
+    connect(&aheadWatcher, &QFutureWatcher<CuneiformAhead>::finished, this, [this] {
+        if (job != Job::BatchAhead) return;
+        if (cancellationRequested) {
+            cancellationRequested = false;
+            batchPages.clear();
+            job = Job::None;
+            emit busyChanged(false);
+            emit cancelled();
+            return;
+        }
+        // a page not in it is read when its turn comes, and says what is wrong
+        ahead = aheadWatcher.result();
+        startNextBatchPage();
+    });
     connect(&thumbnailProcess, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus status) {
         if (nextThumbnail < 1 || nextThumbnail > thumbnailCount) return;
         const int completed = nextThumbnail++;
@@ -271,6 +285,7 @@ DocumentProcessor::~DocumentProcessor()
 {
     ocrStop.request_stop();
     if (ocrWatcher.isRunning()) ocrWatcher.waitForFinished();
+    if (aheadWatcher.isRunning()) aheadWatcher.waitForFinished();
     thumbnailCount = 0;
     for (QProcess *running : {&thumbnailProcess, &process}) {
         if (running->state() != QProcess::NotRunning) {
@@ -528,7 +543,7 @@ void DocumentProcessor::renderDocumentPage(int pageNumber, int dpiOverride)
 void DocumentProcessor::discardRenderedPage(Job finishedJob)
 {
     if (finishedJob != Job::DocumentRender && finishedJob != Job::BatchRender) return;
-    const int number = finishedJob == Job::BatchRender ? batchPages.value(batchIndex).number : requestedPage;
+    const int number = finishedJob == Job::BatchRender ? batchPages.value(batchRenderIndex).number : requestedPage;
     if (isPagedSource(sourcePath(number))) QFile::remove(pageFile(number));
 }
 
@@ -627,7 +642,8 @@ void DocumentProcessor::startOcrImage(const QString &path, const QImage &image,
     // a whole page YAGF left as it is, to be read by Cuneiform: Cuneiform prepares it
     const bool cuneiformPrepares = cuneiformPreprocessing && engine->id() == "cuneiform" && !splitOnly
         && region.isEmpty() && selected.isEmpty() && blocks.isEmpty() && preprocessing.isIdentity();
-    ocrWatcher.setFuture(QtConcurrent::run([this, path, image, options, region, token, formulaRegions, pagedSource, jobDpi, savedImageSize, savedDpi, batch, blocks, smart, automatic, localText, splitOnly, selected, rawOutput, symbolRules, unicodeFormulas, layoutService, automaticLayout, deferredCompanion, parallelFormulas, savedCoordinates, preprocessing, sourcePath, rawPath, layoutBase, deskewLayout, cuneiformPrepares]() mutable {
+    const auto readAhead = batch ? ahead.value(options.pageNumber) : CuneiformAheadReading{};
+    ocrWatcher.setFuture(QtConcurrent::run([this, path, image, options, region, token, formulaRegions, pagedSource, jobDpi, savedImageSize, savedDpi, batch, blocks, smart, automatic, localText, splitOnly, selected, rawOutput, symbolRules, unicodeFormulas, layoutService, automaticLayout, deferredCompanion, parallelFormulas, savedCoordinates, preprocessing, sourcePath, rawPath, layoutBase, deskewLayout, cuneiformPrepares, readAhead]() mutable {
         const auto startedUtc=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
         QElapsedTimer elapsed;elapsed.start();QImage auditInput;core::OcrPage auditPage;
         auto perform=[&]() -> OcrJobResult {
@@ -681,7 +697,9 @@ void DocumentProcessor::startOcrImage(const QString &path, const QImage &image,
         bool reframed = deskewLayout;	// the page read is not the page shown before
         if (cuneiformPrepares) {
             if (options.progress) options.progress(QStringLiteral("Preparing the page with Cuneiform"), 0, 0);
-            auto prepared = CuneiformEngine::preparePage(input, options.language, token);
+            auto prepared = readAhead.preparation && readAhead.pageKey == ocrImageKey(input)
+                ? std::expected<CuneiformEngine::Preparation, OcrError>(*readAhead.preparation)
+                : CuneiformEngine::preparePage(input, options.language, token);
             if (!prepared && prepared.error().cancelled) {
                 result.outcome = std::unexpected(prepared.error());
                 return result;
@@ -833,7 +851,10 @@ void DocumentProcessor::startOcrImage(const QString &path, const QImage &image,
                 for (auto &block : result.outcome->imageRegions) block.bounds.translate(-result.offset);
             }
         } else {
-            result.outcome = engine->recognize(input, options, token);
+            auto settings = options;
+            if (!readAhead.output.isEmpty() && region.isEmpty() && engine->id() == "cuneiform" &&
+                readAhead.readKey == ocrImageKey(input)) settings.outputReadAhead = readAhead.output;
+            result.outcome = engine->recognize(input, settings, token);
         }
         if (result.outcome) {
             core::OcrPage &page = *result.outcome;
@@ -1016,6 +1037,9 @@ void DocumentProcessor::recognizePages(const QVector<BatchPageOptions> &pages)
     if (isBusy() || pages.isEmpty() || sourcePath(pages.first().number).isEmpty()) return;
     batchPages = pages;
     batchIndex = 0;
+    aheadEnd = 0;
+    gathering = false;
+    ahead.clear();
     job = Job::BatchRender;
     cancellationRequested = false;
     emit busyChanged(true);
@@ -1033,25 +1057,113 @@ void DocumentProcessor::startNextBatchPage()
         emit batchFinished();
         return;
     }
+    if (batchIndex >= aheadEnd && beginReadAhead()) return;
+    renderBatchPage(batchIndex);
+}
+
+bool DocumentProcessor::beginReadAhead()
+{
+    ahead.clear();
+    aheadEnd = batchIndex + 1;
+    if (engine->id() != "cuneiform") return false;
+    const int atOnce = CuneiformEngine::pagesAtOnce();
+    // -l auto finds one language for all its pages: each is read by itself
+    const QString language = batchPages.at(batchIndex).language;
+    if (atOnce < 2 || CuneiformEngine::modelLanguage(language) == QStringLiteral("auto")) return false;
+    // two for each thread: the threads do not wait long for the last page
+    const qsizetype most = std::min<qsizetype>(batchPages.size(), batchIndex + std::min(2 * atOnce, 16));
+    while (aheadEnd < most && batchPages.at(aheadEnd).language == language) ++aheadEnd;
+    if (aheadEnd - batchIndex < 2) return false;
+    gathering = true;
+    gatheredBytes = 0;
+    gathered.clear();
+    renderBatchPage(batchIndex);
+    return true;
+}
+
+std::optional<CuneiformAheadPage> DocumentProcessor::aheadPage(const BatchPageOptions &page, const QString &path) const
+{
+    const auto *saved = book ? book->page(page.number) : nullptr;
+    // blocks with a content are read one by one (startOcrImage: smart)
+    if (saved && std::ranges::any_of(saved->imageRegions, [](const auto &block) {
+            return !block.notText && !block.content.isEmpty(); })) return std::nullopt;
+    CuneiformAheadPage result;
+    result.number = page.number;
+    result.path = path;
+    result.preprocessing = page.preprocessing;
+    if (isPagedSource(sourcePath(page.number))) {
+        if (book && book->preserveFormatting) result.dpi = selectedRenderDpi(page.number);
+        if (pageSourceKind(sourcePath(page.number)) == PageSourceKind::Pdf) result.pdfDpi = selectedRenderDpi(page.number);
+    }
+    result.prepare = cuneiformPreprocessing && page.preprocessing.isIdentity() && (!saved || saved->imageRegions.isEmpty());
+    return result;
+}
+
+void DocumentProcessor::batchPageRendered(const QString &path)
+{
+    if (!gathering) { prepareBatchImage(path); return; }
+    const auto &page = batchPages.at(batchRenderIndex);
+    if (auto next = aheadPage(page, path)) gathered.append(std::move(*next));
+    // the pages lie on the disk as bitmaps while they are read, and are in memory
+    // together as they are prepared: large pages make a smaller group
+    const QSize size = QImageReader(path).size();
+    gatheredBytes += qint64(size.width()) * size.height() * 3;
+    if (batchRenderIndex + 1 >= aheadEnd || gatheredBytes > 256LL * 1024 * 1024) {
+        aheadEnd = batchRenderIndex + 1;
+        readGatheredPages();
+        return;
+    }
+    job = Job::BatchRender;
+    QTimer::singleShot(0, this, [this, next = batchRenderIndex + 1] {
+        if (gathering && next < batchPages.size() && next == batchRenderIndex + 1) renderBatchPage(next);
+    });
+}
+
+void DocumentProcessor::batchRenderFailed(const QString &message)
+{
+    // The pages before it are read first; it is tried again in its turn
+    if (gathering && batchRenderIndex > batchIndex) {
+        aheadEnd = batchRenderIndex;
+        readGatheredPages();
+    } else finishBatchError(message);
+}
+
+void DocumentProcessor::readGatheredPages()
+{
+    gathering = false;
+    job = Job::BatchAhead;
+    ocrStop = std::stop_source{};
     const int number = batchPages.at(batchIndex).number;
+    aheadWatcher.setFuture(QtConcurrent::run([this, number, pages = std::exchange(gathered, {}),
+            language = batchPages.at(batchIndex).language, token = ocrStop.get_token()] {
+        return readCuneiformAhead(pages, language, token, [this, number](const QString &stage, int complete, int total) {
+            emit recognitionStage(number, stage, complete, total);
+        });
+    }));
+}
+
+void DocumentProcessor::renderBatchPage(qsizetype index)
+{
+    batchRenderIndex = index;
+    const int number = batchPages.at(index).number;
     selectRenderDpi(number);
     if (!isPagedSource(sourcePath(number))) {
-        prepareBatchImage(sourcePath(number));
+        batchPageRendered(sourcePath(number));
         return;
     }
     if (QFileInfo::exists(pageFile(number))) adaptRenderedPage(number);
     const auto command = pageRenderCommand(sourcePath(number), sourcePage(number), pagePrefix(number), false, selectedRenderDpi(number));
     const QString imagePath = command.outputPath;
     if (QFileInfo::exists(imagePath)) {
-        prepareBatchImage(imagePath);
+        batchPageRendered(imagePath);
         return;
     }
     if (command.program.isEmpty()) {
         if (!writeTiffPage(sourcePath(number), sourcePage(number), imagePath)) {
-            finishBatchError(tr("Could not read page %1 of %2.").arg(sourcePage(number)).arg(QFileInfo(sourcePath(number)).fileName()));
+            batchRenderFailed(tr("Could not read page %1 of %2.").arg(sourcePage(number)).arg(QFileInfo(sourcePath(number)).fileName()));
             return;
         }
-        prepareBatchImage(imagePath);
+        batchPageRendered(imagePath);
         return;
     }
     job = Job::BatchRender;
@@ -1094,6 +1206,9 @@ void DocumentProcessor::cancel()
     if (job == Job::Ocr || job == Job::BatchOcr || job == Job::SplitBlocks) {
         ocrStop.request_stop();
         if (!ocrWatcher.isFinished()) return;
+    } else if (job == Job::BatchAhead) {
+        ocrStop.request_stop();
+        return;	// its watcher tells
     } else if (process.state() != QProcess::NotRunning) {
         process.kill();
         return;

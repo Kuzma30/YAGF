@@ -114,6 +114,7 @@ target_include_directories(yagf_ocr PUBLIC src/processing)
 
 add_library(yagf_processing STATIC
     src/processing/documentprocessor.cpp src/processing/documentprocessor.h
+    src/processing/cuneiformahead.cpp src/processing/cuneiformahead.h
     src/processing/barcodereader.cpp src/processing/barcodereader.h
     src/processing/textguidedanalysis.cpp src/processing/textguidedanalysis.h)
 target_link_libraries(yagf_processing PUBLIC yagf_imaging yagf_symbols yagf_ocr Qt6::Concurrent)
@@ -418,6 +419,10 @@ if(BUILD_TESTING)
     target_link_libraries(cuneiformengine_tests PRIVATE yagf_processing Qt6::Gui)
     add_test(NAME cuneiformengine_tests COMMAND cuneiformengine_tests)
     set_tests_properties(cuneiformengine_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 40)
+    qt_add_executable(cuneiformahead_tests tests/cuneiformahead_tests.cpp)
+    target_link_libraries(cuneiformahead_tests PRIVATE yagf_processing Qt6::Gui)
+    add_test(NAME cuneiformahead_tests COMMAND cuneiformahead_tests)
+    set_tests_properties(cuneiformahead_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     qt_add_executable(barcodeblocks_tests tests/barcodeblocks_tests.cpp)
     target_link_libraries(barcodeblocks_tests PRIVATE yagf_processing)
     target_compile_definitions(barcodeblocks_tests PRIVATE YAGF_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")

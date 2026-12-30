@@ -151,6 +151,13 @@ and shown so; the words' boxes lie on that page. Preprocess shows the turn
 and the angle, and can change or undo them (cuneiform-ai with
 `--prepare-only`).
 
+**Several pages at once.** *Recognize all pages*, the watched folder and
+**Export → Through Cuneiform** give a Cuneiform with `--jobs` (cuneiform-ai,
+branch `multithread`) several pages in one run, one for each processor (16
+at most). Every page reads as it does by itself. In recognition, pages with
+the language `auto` and pages with text, table or formula blocks are read
+one after another; so is every page with a Cuneiform without `--jobs`.
+
 **Languages.** Check several languages for Cuneiform in the language list
 (`ukr+eng`, `ukr+rus`, ...) when the page has them; the recognition settings
 list the usual combinations, and others can be typed in.

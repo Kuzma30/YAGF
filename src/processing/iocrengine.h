@@ -37,6 +37,9 @@ struct OcrOptions {
     // Optional negotiated task/format. Empty retains the existing OCR/formula call.
     QString task;
     QString outputFormat;
+    // The engine's own output for this very image, when it was read before
+    // together with other pages (Cuneiform's readPages). Empty: read it now.
+    QByteArray outputReadAhead;
     std::shared_ptr<RecognitionRecorder> history;
     QString historyRole="primary", historySource;
     QPoint historyOffset;

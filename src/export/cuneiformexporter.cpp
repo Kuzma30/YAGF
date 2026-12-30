@@ -151,6 +151,9 @@ ExportResult CuneiformExporter::write(const core::OcrDocument &document, const Q
     if (turnsPages(executable))
         arguments << QStringLiteral("--deskew") << QStringLiteral("off")
                   << QStringLiteral("--orientation") << QStringLiteral("off");
+    // the pages several at once, for a cuneiform with --jobs
+    if (const int atOnce = CuneiformEngine::pagesAtOnce(); atOnce > 1 && images.size() > 1)
+        arguments << QStringLiteral("--jobs") << QString::number(std::min<qsizetype>(atOnce, images.size()));
     arguments += images;
     QProcess process;
     process.setWorkingDirectory(temporary.path());
