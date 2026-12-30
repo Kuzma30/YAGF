@@ -61,6 +61,25 @@ core::OcrReading companion(const core::OcrPage &page) {
 class RecognitionHistoryTests:public QObject {
     Q_OBJECT
 private slots:
+    void pageImagesAreEncodedOnceAndGreyWithoutColour() {
+        QImage page(256,40,QImage::Format_ARGB32);
+        for(int y=0;y<page.height();++y)for(int x=0;x<page.width();++x)page.setPixel(x,y,qRgb(x,x,x));
+        processing::RecognitionRecorder recorder(QString(),QJsonObject{});
+        const auto read=[&](const QImage &input){return recorder.finish(recorder.begin("a","m",input,{}),1,"succeeded",{});};
+        const auto first=read(page),again=read(page);
+        QCOMPARE(first.inputHash,core::sha256(first.inputPng));QVERIFY(first.warnings.isEmpty());
+        QCOMPARE(again.inputHash,first.inputHash);QCOMPARE(again.inputPng.constData(),first.inputPng.constData());
+        // every grey is kept exactly
+        const auto stored=QImage::fromData(first.inputPng,"PNG");
+        QCOMPARE(stored.format(),QImage::Format_Grayscale8);QCOMPARE(stored.convertToFormat(page.format()),page);
+        // one pixel of a colour, or half transparent: the image is kept as it is
+        for(const QRgb pixel:{qRgb(1,2,3),qRgba(9,9,9,128)}){
+            QImage other=page;other.setPixel(255,39,pixel);const auto run=read(other);
+            QVERIFY(run.inputHash!=first.inputHash);
+            QCOMPARE(QImage::fromData(run.inputPng,"PNG").convertToFormat(other.format()),other);
+        }
+        QVERIFY(read({}).inputPng.isEmpty());
+    }
     void tesseractVersionModelHashAndOriginalTsvAreCaptured() {
         QTemporaryDir temporary;QFile weights(temporary.filePath("eng.traineddata"));
         QVERIFY(weights.open(QIODevice::WriteOnly));const QByteArray model("fixture weights");QCOMPARE(weights.write(model),model.size());weights.close();
@@ -92,7 +111,7 @@ else:
         const auto history=options.history->snapshot();QCOMPARE(history.runs.size(),1);const auto &run=history.runs[0];
         QCOMPARE(run.engine,"fixture");QCOMPARE(run.model,"document-model");QCOMPARE(run.version,"revision-7");QCOMPARE(run.modelHash,QString(64,'a'));
         QCOMPARE(run.sourceHash,QString(64,'b'));QCOMPARE(run.inputHash,core::sha256(run.inputPng));
-        QCOMPARE(QImage::fromData(run.inputPng),pixels);QCOMPARE(run.processedCrop,QRect(22,12,86,56));
+        QCOMPARE(QImage::fromData(run.inputPng).convertToFormat(pixels.format()),pixels);QCOMPARE(run.processedCrop,QRect(22,12,86,56));
         QCOMPARE(run.sourceToInput.outputSize(),QSizeF(86,56));QVERIFY(!run.sourceCrop.isEmpty());
         auto source=run.sourceToInput.toSource({8,8});auto expected=mapping->toSource({30,20});QVERIFY(source && expected);QCOMPARE(*source,*expected);
         QCOMPARE(run.runtime["inference_ms"].toDouble(),17.5);QVERIFY(run.warnings.contains("low confidence"));

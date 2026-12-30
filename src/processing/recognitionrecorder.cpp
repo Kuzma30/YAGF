@@ -13,6 +13,21 @@
 #include <QUuid>
 
 namespace yagf::processing {
+namespace {
+// A 32-bit image all of whose pixels are opaque greys (a page straightened) as
+// a grey one: the same pixels, a third of the time to encode and half the size.
+QImage withoutUnusedColour(const QImage &image)
+{
+    if(image.format()!=QImage::Format_ARGB32 && image.format()!=QImage::Format_RGB32)return image;
+    const bool alpha=image.format()==QImage::Format_ARGB32;
+    for(int y=0;y<image.height();++y){
+        const auto *line=reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        for(int x=0;x<image.width();++x)
+            if(!qIsGray(line[x]) || (alpha && qAlpha(line[x])!=255))return image;
+    }
+    return image.convertToFormat(QImage::Format_Grayscale8);
+}
+}
 RecognitionRecorder::RecognitionRecorder(QString hash,QJsonObject settings):
     session(QUuid::createUuid().toString(QUuid::WithoutBraces)),sourceHash(std::move(hash)),preprocessing(std::move(settings)){}
 core::RecognitionRun RecognitionRecorder::begin(const QString &engine,const QString &model,const QImage &image,const OcrOptions &options){
@@ -33,17 +48,31 @@ core::RecognitionRun RecognitionRecorder::begin(const QString &engine,const QStr
         if(outline)run.sourceCrop=*outline;else run.warnings.append(QStringLiteral("Source crop mapping unavailable: ")+outline.error());
     }
     if(!image.isNull()){
-        QBuffer buffer(&run.inputPng);buffer.open(QIODevice::WriteOnly);
-        if(image.save(&buffer,"PNG")){
-            run.inputHash=core::sha256(run.inputPng);
-            std::lock_guard lock(mutex);auto found=images.constFind(run.inputHash);
-            if(found!=images.cend())run.inputPng=*found;else images.insert(run.inputHash,run.inputPng);
-        }else {run.inputPng.clear();run.warnings.append(QStringLiteral("The recognition crop could not be encoded."));}
+        // The PNG of a page takes as long as reading it: it is made beside the
+        // recognition, and once for the runs that read the same image.
+        std::lock_guard lock(mutex);auto &made=encoded[image.cacheKey()];
+        if(!made.valid())made=std::async(std::launch::async,[image]{
+            Encoded result;QBuffer buffer(&result.png);buffer.open(QIODevice::WriteOnly);
+            if(withoutUnusedColour(image).save(&buffer,"PNG"))result.hash=core::sha256(result.png);else result.png.clear();
+            return result;
+        }).share();
+        inputs.insert(run.id,made);
     }
     return run;
 }
 core::RecognitionRun RecognitionRecorder::finish(core::RecognitionRun run,qint64 elapsed,const QString &status,const QString &error,
     QJsonObject output,QJsonObject runtime,QStringList warnings){
+    std::shared_future<Encoded> made;
+    {std::lock_guard lock(mutex);made=inputs.take(run.id);}
+    if(made.valid()){
+        const auto &input=made.get();
+        if(input.hash.isEmpty())run.warnings.append(QStringLiteral("The recognition crop could not be encoded."));
+        else {
+            std::lock_guard lock(mutex);run.inputHash=input.hash;
+            auto found=images.constFind(input.hash);if(found==images.cend())found=images.insert(input.hash,input.png);
+            run.inputPng=*found;
+        }
+    }
     run.elapsedMs=elapsed;run.status=status;run.error=error;run.output=std::move(output);run.warnings+=warnings;
     const auto provenance=run.output["provenance"].toObject();
     if(provenance["model"].isString() && !provenance["model"].toString().isEmpty())run.model=provenance["model"].toString().left(256);
